@@ -14,7 +14,7 @@
         {{ data.label.role }}
       </span>
       <span class="header-sep" />
-      <span class="node-count" :title="data.label.nodeCount?.toLocaleString()">{{ formatCount(data.label.nodeCount) }}</span>
+      <span v-if="showCounts" class="node-count" :title="data.label.nodeCount?.toLocaleString()">{{ formatCount(data.label.nodeCount) }}</span>
     </div>
 
     <div v-if="displayProps.length" class="node-props">
@@ -33,9 +33,11 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import { formatCount } from '../utils/format.js'
+
+const showCounts = inject('showCounts', true)
 
 const props = defineProps({
   data:     { type: Object,  required: true },

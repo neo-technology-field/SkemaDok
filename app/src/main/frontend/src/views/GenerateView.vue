@@ -26,6 +26,11 @@
           <span class="option-label">Capture in light mode</span>
           <span class="option-hint">Renders diagram images with a light background regardless of the current UI theme</span>
         </label>
+        <label class="option-row">
+          <input type="checkbox" v-model="includeCounts" class="option-checkbox" />
+          <span class="option-label">Include entity counts in images</span>
+          <span class="option-hint">Shows the node count inside each label box in diagram images</span>
+        </label>
       </section>
 
       <!-- Download -->
@@ -153,7 +158,7 @@
         class="capture-container"
         :ref="el => { if (el) captureRefs[view.name] = el }"
       >
-        <SchemaGraph :view="view" />
+        <SchemaGraph :view="view" :show-counts="includeCounts" />
       </div>
     </div>
   </div>
@@ -172,6 +177,7 @@ const store = useSchemaStore()
 const selectedFormat    = ref('asciidoc')
 const includeDataSource = ref(true)
 const captureLight      = ref(true)
+const includeCounts     = ref(true)
 const preview           = ref(null)
 const loadingPreview    = ref(false)
 const downloading       = ref(false)
@@ -196,7 +202,7 @@ const copyLabel    = computed(() => isDocxFormat.value ? 'Copy (HTML)' : 'Copy')
 watch([selectedFormat, includeDataSource], loadPreview, { immediate: true })
 
 watch(graphsReady, ready => { if (ready) captureAllImages() })
-watch(captureLight, () => { if (graphsReady.value) captureAllImages() })
+watch([captureLight, includeCounts], () => { if (graphsReady.value) captureAllImages() })
 
 onMounted(() => {
   document.documentElement.classList.add('page-scrollable')

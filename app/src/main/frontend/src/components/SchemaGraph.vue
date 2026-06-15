@@ -24,6 +24,7 @@
     :edges-updatable="false"
     :snap-to-grid="true"
     :snap-grid="[20, 20]"
+    multi-selection-key-code="Shift"
     fit-view-on-init
     @nodes-change="onNodesChange"
     @node-drag-start="onNodeDragStart"
@@ -54,6 +55,10 @@
           {{ algo.label }}
         </option>
       </select>
+      <div v-if="layoutAlgo === 'hierarchical'" class="direction-toggle">
+        <button :class="{ active: layoutDirection === 'TB' }" title="Top → Down" @click="layoutDirection = 'TB'">↓</button>
+        <button :class="{ active: layoutDirection === 'LR' }" title="Left → Right" @click="layoutDirection = 'LR'">→</button>
+      </div>
     </Controls>
 
     <Panel position="top-left" class="hierarchy-toolbar">
@@ -83,14 +88,16 @@ import InheritanceEdge from './InheritanceEdge.vue'
 import GroupNode from './GroupNode.vue'
 import { useSchemaStore } from '../stores/schema.js'
 import ContextMenu from 'primevue/contextmenu'
-import { computeElkLayout } from '../composables/useElkLayout.js'
+import { computeElkLayout }   from '../composables/useElkLayout.js'
+import { computeDagreLayout } from '../composables/useDagreLayout.js'
 import { relDisplayName } from '../utils/format.js'
 
 const props = defineProps({
-  view: { type: Object, required: true }
+  view:       { type: Object,  required: true },
+  showCounts: { type: Boolean, default: true  }
 })
 
-const emit = defineEmits(['select'])
+const emit = defineEmits(['select', 'multi-select'])
 
 const store = useSchemaStore()
 const nodeTypes = { labelNode: markRaw(LabelNode), groupNode: markRaw(GroupNode) }
@@ -110,12 +117,13 @@ const hierarchyMode  = ref('none')
 const isLayingOut    = ref(false)
 
 const LAYOUT_ALGOS = [
-  { value: 'force',   label: 'Force'   },
-  { value: 'layered', label: 'Layered' },
-  { value: 'tree',    label: 'Tree'    },
-  { value: 'stress',  label: 'Stress'  },
+  { value: 'force',        label: 'Force'        },
+  { value: 'hierarchical', label: 'Hierarchical' },
+  { value: 'tree',         label: 'Tree'         },
+  { value: 'stress',       label: 'Stress'       },
 ]
-const layoutAlgo = ref('force')
+const layoutAlgo      = ref('force')
+const layoutDirection = ref('TB')
 
 const contextMenuRef   = ref(null)
 const contextMenuItems = ref([])
@@ -126,6 +134,7 @@ watch(() => props.view.name, () => {
   hierarchyMode.value  = props.view.layout?.hierarchyMode ?? 'none'
 }, { immediate: true })
 
+provide('showCounts', computed(() => props.showCounts))
 provide('localWaypoints', localWaypoints)
 provide('setWaypoints', (edgeId, waypoints) => {
   localWaypoints.value[edgeId] = waypoints
@@ -404,11 +413,18 @@ const flowEdges = computed(() => {
       if (parallelOffset !== 0 && c.start !== canonical) {
         parallelOffset = -parallelOffset
       }
+      // When ELK ORTHOGONAL routing has stored waypoints for this edge, pin the
+      // handles to right-source / left-target so Vue Flow's endpoint matches ELK's
+      // startPoint/endPoint and no diagonal segment appears at either end.
+      const elkRouteKey = `${c.relName}--${c.start}--${c.end}`
+      const hasElkRoute = !isSelf && !!localWaypoints.value[elkRouteKey]
       edges.push({
         id:     `${c.relName}--${c.start}--${c.end}`,
         source: c.start,
         target: c.end,
         type:   'polylineEdge',
+        sourceHandle: hasElkRoute ? 'r' : undefined,
+        targetHandle: hasElkRoute ? 'l' : undefined,
         data:   {
           label: c.displayName, parallelOffset,
           selfLoopIndex: isSelf ? idx : undefined,
@@ -550,8 +566,10 @@ function findPlacement(labelName) {
   for (const relName of props.view.relationshipTypes) {
     const rel = store.relationshipTypes.find(r => r.name === relName)
     if (!rel) continue
-    for (const l of rel.startLabels) {
-      if (rel.endLabels.includes(l) && props.view.labels.includes(l)) selfLoopNodes.add(l)
+    for (const conn of (rel.connections ?? [])) {
+      for (const l of conn.startLabels) {
+        if (conn.endLabels.includes(l) && props.view.labels.includes(l)) selfLoopNodes.add(l)
+      }
     }
   }
 
@@ -575,11 +593,13 @@ function findPlacement(labelName) {
   // Prefer y near schema-adjacent labels already on the canvas
   const relatedPositions = []
   for (const rel of store.relationshipTypes) {
-    const peers = rel.startLabels.includes(labelName) ? rel.endLabels
-                : rel.endLabels.includes(labelName)   ? rel.startLabels : []
-    for (const peer of peers) {
-      const p = savedPositions.value[peer]
-      if (p && peer !== labelName) relatedPositions.push(p)
+    for (const conn of (rel.connections ?? [])) {
+      const peers = conn.startLabels.includes(labelName) ? conn.endLabels
+                  : conn.endLabels.includes(labelName)   ? conn.startLabels : []
+      for (const peer of peers) {
+        const p = savedPositions.value[peer]
+        if (p && peer !== labelName) relatedPositions.push(p)
+      }
     }
   }
 
@@ -599,14 +619,20 @@ function findPlacement(labelName) {
     for (const wp of wps) maxRight = Math.max(maxRight, wp.x + 40)
   }
 
-  const startX = positions.length > 0 ? maxRight + MARGIN : 0
+  let startX
+  if (relatedPositions.length > 0) {
+    startX = Math.round(relatedPositions.reduce((s, p) => s + p.x, 0) / relatedPositions.length)
+  } else {
+    startX = positions.length > 0 ? maxRight + MARGIN : 0
+  }
 
   function overlaps(x, y) {
     return occupied.some(b => x < b.x2 && x + EST_W > b.x1 && y < b.y2 && y + EST_H > b.y1)
   }
 
+  const dxOffsets = relatedPositions.length > 0 ? [-560, -280, 0, 280, 560, 840] : [0, 280, 560, 840]
   for (const dy of [0, -140, 140, -280, 280, -420, 420]) {
-    for (const dx of [0, 280, 560, 840]) {
+    for (const dx of dxOffsets) {
       const x = startX + dx, y = startY + dy
       if (!overlaps(x, y)) return { x: Math.round(x), y: Math.round(y) }
     }
@@ -628,14 +654,17 @@ async function runAutoLayout() {
         for (const startLabel of conn.startLabels) {
           for (const endLabel of conn.endLabels) {
             if (props.view.labels.includes(startLabel) && props.view.labels.includes(endLabel)) {
-              layoutEdges.push({ id: `${relName}__${startLabel}__${endLabel}`, source: startLabel, target: endLabel })
+              layoutEdges.push({ id: `${relName}--${startLabel}--${endLabel}`, source: startLabel, target: endLabel })
             }
           }
         }
       }
     }
 
-    const newPositions = await computeElkLayout(layoutNodes, layoutEdges, nodeDimensions.value, layoutAlgo.value)
+    const { nodes: newPositions, edgeWaypoints: newEdgeWaypoints } =
+        layoutAlgo.value === 'hierarchical'
+            ? computeDagreLayout(layoutNodes, layoutEdges, nodeDimensions.value, layoutDirection.value)
+            : await computeElkLayout(layoutNodes, layoutEdges, nodeDimensions.value, layoutAlgo.value)
 
     ensureLayout()
     for (const [id, pos] of Object.entries(newPositions)) {
@@ -643,9 +672,15 @@ async function runAutoLayout() {
       props.view.layout.nodes[id]    = pos
     }
 
-    // Waypoints are stale once nodes have moved; let PolylineEdge recompute straight routes.
+    // Clear all waypoints; self-loops revert to auto-computed virtual waypoints.
     localWaypoints.value             = {}
     props.view.layout.edgeWaypoints  = {}
+
+    // Apply ELK-routed edge paths (only present for layered algorithm with ORTHOGONAL routing).
+    for (const [edgeId, waypoints] of Object.entries(newEdgeWaypoints)) {
+      localWaypoints.value[edgeId]             = waypoints
+      props.view.layout.edgeWaypoints[edgeId]  = waypoints
+    }
 
     debouncedSave()
     await nextTick()
@@ -655,19 +690,47 @@ async function runAutoLayout() {
   }
 }
 
-function addLabelToView(labelName) {
-  if (props.view.labels.includes(labelName)) return
+// Called after a label has been added to props.view.labels by any path.
+// Assigns a canvas position if none is saved, and auto-adds any relationship
+// type whose both endpoints are now in the view (including self-loops).
+function afterLabelAdded(labelName) {
   ensureLayout()
   if (!savedPositions.value[labelName]) {
     const pos = findPlacement(labelName)
     savedPositions.value[labelName]    = pos
     props.view.layout.nodes[labelName] = pos
   }
-  props.view.labels.push(labelName)
+  const labelSet = new Set(props.view.labels)
+  for (const rel of store.relationshipTypes) {
+    if (props.view.relationshipTypes.includes(rel.name)) continue
+    if ((rel.connections ?? []).some(conn =>
+        conn.startLabels.some(l => labelSet.has(l)) &&
+        conn.endLabels.some(l => labelSet.has(l)))) {
+      props.view.relationshipTypes.push(rel.name)
+    }
+  }
   debouncedSave()
 }
 
-const { findNode, getNodes, fitView } = useVueFlow()
+function addLabelToView(labelName) {
+  if (props.view.labels.includes(labelName)) return
+  props.view.labels.push(labelName)
+  afterLabelAdded(labelName)
+}
+
+const { findNode, getNodes, getSelectedNodes, fitView } = useVueFlow()
+
+// Propagate multi-selection state to parent after Vue Flow commits selection changes.
+watch(getSelectedNodes, (nodes) => {
+  const labelIds = nodes.map(n => n.id).filter(id => store.labels.some(l => l.name === id))
+  emit('multi-select', labelIds.length > 1 ? labelIds : [])
+})
+
+function clearSelection() {
+  for (const n of getNodes.value) n.selected = false
+  emit('multi-select', [])
+  emit('select', null)
+}
 
 function selectNode(labelName) {
   for (const n of getNodes.value) {
@@ -677,30 +740,99 @@ function selectNode(labelName) {
   if (node) node.selected = true
 }
 
-defineExpose({ addLabelToView, clearRelWaypoints, selectNode })
+defineExpose({ addLabelToView, afterLabelAdded, clearRelWaypoints, selectNode, clearSelection })
 
 // ---- Selection ---------------------------------------------------------
 
-function onNodeClick({ node }) {
-  const label = store.labels.find(l => l.name === node.id)
-  if (label) emit('select', { entity: label, isLabel: true })
+function onNodeClick({ node, event }) {
+  // The getSelectedNodes watcher handles multi-select emission.
+  // For a plain (non-shift) click, also open the annotation panel.
+  if (!event.shiftKey) {
+    const label = store.labels.find(l => l.name === node.id)
+    if (label) emit('select', { entity: label, isLabel: true })
+  }
 }
 
 function onEdgeClick({ edge }) {
   if (edge.id.startsWith('__extends__')) return
   const rel = store.relationshipTypes.find(r => r.name === edge.data?.label)
-  if (rel) emit('select', { entity: rel, isLabel: false })
+  if (rel) {
+    emit('multi-select', [])
+    emit('select', { entity: rel, isLabel: false })
+  }
 }
 
 function onPaneClick() {
+  for (const n of getNodes.value) n.selected = false
+  emit('multi-select', [])
   emit('select', null)
 }
 
 // ---- Context menu ------------------------------------------------------
 
+/**
+ * Returns rel-type-grouped peer labels reachable from labelName that are not
+ * yet present in viewLabels. Each group carries the rel name and a sorted list
+ * of addable peer label names.
+ *
+ * @param {string}   labelName    - the clicked node id
+ * @param {string[]} viewLabels   - labels currently in the view
+ * @param {object[]} allRelTypes  - store.relationshipTypes
+ * @param {Set<string>} entityNames - label names with role ENTITY; peers outside this set are skipped
+ * @returns {{ relName: string, peers: string[] }[]}
+ */
+function connectedPeerGroups(labelName, viewLabels, allRelTypes, entityNames) {
+  const inView = new Set(viewLabels)
+  const groups = []
+  for (const rel of allRelTypes) {
+    const peers = new Set()
+    for (const conn of (rel.connections ?? [])) {
+      if (conn.startLabels.includes(labelName) || conn.endLabels.includes(labelName)) {
+        for (const l of [...conn.startLabels, ...conn.endLabels]) {
+          if (l !== labelName && !inView.has(l) && entityNames.has(l)) peers.add(l)
+        }
+      }
+    }
+    if (peers.size > 0) groups.push({ relName: rel.name, peers: [...peers].sort() })
+  }
+  return groups
+}
+
+function addConnected(peerLabel) {
+  addLabelToView(peerLabel)
+}
+
+function addAllConnected(peers) {
+  peers.forEach(addLabelToView)
+}
+
 function onNodeContextMenu({ node, event }) {
   event.preventDefault()
   const labelName = node.id
+  const entityNames = new Set(
+    store.labels.filter(l => !l.role || l.role === 'ENTITY').map(l => l.name)
+  )
+  const groups = connectedPeerGroups(labelName, props.view.labels, store.relationshipTypes, entityNames)
+  const connectedItem = groups.length > 0
+    ? {
+        label: 'Add Connected…',
+        items: groups.map(({ relName, peers }) => ({
+          label: relName,
+          items: [
+            {
+              label: `Add all (${peers.length} label${peers.length === 1 ? '' : 's'})`,
+              command: () => addAllConnected(peers)
+            },
+            { separator: true },
+            ...peers.map(peer => ({
+              label: peer,
+              command: () => addConnected(peer)
+            }))
+          ]
+        }))
+      }
+    : { label: 'Add Connected…', disabled: true }
+
   contextMenuItems.value = [
     {
       label: 'Delete',
@@ -725,7 +857,8 @@ function onNodeContextMenu({ node, event }) {
         }
         debouncedSave()
       }
-    }
+    },
+    connectedItem
   ]
   contextMenuRef.value.show(event)
 }
@@ -766,6 +899,11 @@ function onEdgeContextMenu({ edge, event }) {
 </script>
 
 <style scoped>
+:deep(.vue-flow),
+:deep(.vue-flow__background) {
+  background: var(--bg-elevated);
+}
+
 .hierarchy-toolbar {
   display: flex;
   align-items: center;
@@ -835,6 +973,36 @@ function onEdgeContextMenu({ edge, event }) {
 
 .algo-select:focus {
   outline: none;
+}
+
+.direction-toggle {
+  display: flex;
+  border-top: 1px solid var(--vf-controls-border, #3f3f50);
+}
+
+.direction-toggle button {
+  flex: 1;
+  padding: 4px 0;
+  background: var(--vf-controls-bg, #1e1e2e);
+  color: var(--vf-controls-color, #d4d4d8);
+  border: none;
+  border-right: 1px solid var(--vf-controls-border, #3f3f50);
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.direction-toggle button:last-child {
+  border-right: none;
+}
+
+.direction-toggle button.active {
+  background: var(--accent-dim, rgba(0,205,215,0.18));
+  color: var(--accent-bright, #4de8f0);
+}
+
+.direction-toggle button:hover:not(.active) {
+  background: var(--bg-hover, #30363d);
 }
 .graph-root {
   width: 100%;

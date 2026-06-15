@@ -617,7 +617,14 @@ function startLoopDrag(event) {
 }
 
 .waypoint-handle {
+  opacity: 0;
   cursor: move;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+.polyline-edge:hover .waypoint-handle {
+  opacity: 1;
   pointer-events: all;
 }
 

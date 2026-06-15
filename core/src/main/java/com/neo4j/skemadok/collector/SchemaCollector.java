@@ -26,10 +26,19 @@ public class SchemaCollector {
     }
 
     /**
-     * Result of label property collection: the merged property list per label, plus the set of
-     * labels that appear in at least one single-label node combination (i.e. ever appear alone).
+     * Result of label property collection: the merged property list per label; the set of
+     * labels that appear in at least one single-label node combination (i.e. ever appear
+     * alone); and the set of labels with no non-blank property rows (property-free labels
+     * seen only in property-free combinations, or not seen by the procedure at all).
+     *
+     * <p>Labels in {@code noPropertyEvidence} cannot be reliably auto-classified as TAG —
+     * there is no structural signal to distinguish an entity from a boolean flag, so they
+     * are left as ENTITY.
      */
-    private record LabelSchema(Map<String, List<PropertyInfo>> properties, Set<String> appearsAlone) {
+    private record LabelSchema(
+            Map<String, List<PropertyInfo>> properties,
+            Set<String> appearsAlone,
+            Set<String> noPropertyEvidence) {
     }
 
     /**
@@ -76,14 +85,13 @@ public class SchemaCollector {
             var nodeCount = getLabelCount(session, label);
             var info = new LabelInfo(label, nodeCount,
                     labelPairs.get(label), labelSchema.properties().get(label));
-            if (labelSchema.appearsAlone().contains(label)) {
-                info.setRole(LabelRole.ENTITY);
-            } else {
-                info.setRole(LabelRole.TAG);
-            }
+            var isEntity = labelSchema.appearsAlone().contains(label)
+                    || labelSchema.noPropertyEvidence().contains(label);
+            info.setRole(isEntity ? LabelRole.ENTITY : LabelRole.TAG);
             labelInfos.add(info);
         });
 
+        promoteIsolatedTagsToEntity(labelInfos);
         inferTaggedEntities(labelInfos);
 
         log.info("done collecting, found {} labels", labelInfos.size());
@@ -228,6 +236,10 @@ public class SchemaCollector {
 
         var properties = new LinkedHashMap<String, List<PropertyInfo>>();
         var appearsAlone = new HashSet<String>();
+        // Labels with no non-blank property rows — either not seen by the procedure at all,
+        // or only seen in property-free combinations (propertyName=null in the result).
+        // In both cases there is no structural signal to distinguish TAG from ENTITY.
+        var noPropertyEvidence = new HashSet<String>();
 
         for (var entry : rawByLabel.entrySet()) {
             var label = entry.getKey();
@@ -235,16 +247,67 @@ public class SchemaCollector {
             if (rows.stream().anyMatch(r -> r.labelCount() == 1)) {
                 appearsAlone.add(label);
             }
+            if (rows.stream().allMatch(r -> r.propertyName().isBlank())) {
+                noPropertyEvidence.add(label);
+            }
             properties.put(label, mergePropertiesByName(rows));
         }
 
-        return new LabelSchema(properties, appearsAlone);
+        return new LabelSchema(properties, appearsAlone, noPropertyEvidence);
     }
 
 
     /**
-     * Maps a driver record from db.schema.nodeTypeProperties() or db.schema.relTypeProperties()
-     * to a {@link RawPropertyRow}.
+     * Promotes TAGs to ENTITY when every one of their co-labels is also a TAG.
+     *
+     * <p>A genuine TAG must adorn an ENTITY — if all co-labels are TAGs there is nothing to
+     * adorn, which means the label is itself an entity in a label-per-type hierarchy (e.g.
+     * every Commissioner node carries NamedEntity and Person, none of which appear alone).
+     * Iterates to a fixed point because promoting one label can expose the next.
+     *
+     * <p>Labels with no co-labels (empty list) are skipped — they cannot be reliably
+     * reclassified this way and are left at whatever role the initial pass assigned.
+     */
+    private void promoteIsolatedTagsToEntity(List<LabelInfo> labelInfos) {
+
+        var roles = labelInfos.stream()
+                .collect(Collectors.toMap(LabelInfo::getName, LabelInfo::getRole, (a, b) -> a, HashMap::new));
+        var coLabelsByLabel = labelInfos.stream()
+                .collect(Collectors.toMap(
+                        LabelInfo::getName,
+                        info -> Objects.requireNonNullElse(info.getCoLabels(), List.<String>of())));
+
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (var info : labelInfos) {
+                if (roles.get(info.getName()) == LabelRole.ENTITY) {
+                    continue;
+                }
+                var coLabels = coLabelsByLabel.get(info.getName());
+                if (coLabels.isEmpty()) {
+                    continue;
+                }
+                boolean allCoAreTags = coLabels.stream()
+                        .allMatch(co -> roles.getOrDefault(co, LabelRole.TAG) == LabelRole.TAG);
+                if (allCoAreTags) {
+                    roles.put(info.getName(), LabelRole.ENTITY);
+                    changed = true;
+                }
+            }
+        }
+
+        var promoted = labelInfos.stream()
+                .filter(info -> info.getRole() == LabelRole.TAG && roles.get(info.getName()) == LabelRole.ENTITY)
+                .count();
+        if (promoted > 0) {
+            log.info("Promoted {} TAG label(s) to ENTITY (all co-labels were TAGs)", promoted);
+        }
+        labelInfos.forEach(info -> info.setRole(roles.get(info.getName())));
+    }
+
+    /**
+     * Maps a driver record from db.schema.nodeTypeProperties() to a {@link RawPropertyRow}.
      *
      * @param labelCount the number of labels in the originating nodeLabels combination, or 1 for
      *                   relationship type rows (which are always single-valued and fully authoritative).
