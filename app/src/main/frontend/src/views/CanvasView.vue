@@ -20,15 +20,40 @@
         :key="activeView.name"
         :view="activeView"
         @select="onEntitySelect"
+        @multi-select="onMultiSelect"
       />
-      <div v-else class="canvas-hint">
-        <span v-if="store.views.length === 0">Create a view to get started</span>
-        <span v-else>Select a view</span>
+      <div v-if="!activeView" class="canvas-hint">
+        <span v-if="store.views.length === 0">Use the <strong>+</strong> button to create a view, then drag labels onto the canvas.</span>
+        <span v-else>Select a view from the list.</span>
+      </div>
+      <div v-else-if="activeView.labels.length === 0" class="canvas-hint">
+        Drag labels or relationships from the picker to build this view.
       </div>
     </div>
 
+    <aside v-if="selectedLabelNames.length > 1" class="bulk-colour-panel">
+      <div class="bulk-header">
+        <span>{{ selectedLabelNames.length }} labels selected</span>
+        <button class="bulk-close" title="Clear selection" @click="clearMultiSelect">✕</button>
+      </div>
+      <div class="section-label">Colour</div>
+      <div class="colour-palette">
+        <button class="palette-clear" title="No colour" @click="applyBulkColour(null)" />
+        <button
+          v-for="c in COLOR_PALETTE"
+          :key="c"
+          class="palette-swatch"
+          :style="{ background: c }"
+          @click="applyBulkColour(c)"
+        />
+        <label class="palette-custom" title="Custom colour">
+          <input type="color" value="#888888" @change="applyBulkColour($event.target.value)" />
+        </label>
+      </div>
+    </aside>
+
     <AnnotationPanel
-      v-if="selectedEntity"
+      v-else-if="selectedEntity"
       :entity="selectedEntity"
       :is-label="selectedIsLabel"
       :reset-routing="relName => graphRef?.clearRelWaypoints(relName)"
@@ -48,10 +73,17 @@ import AnnotationPanel from '../components/AnnotationPanel.vue'
 
 const store = useSchemaStore()
 
-const activeView      = ref(store.views[0] ?? null)
-const selectedEntity  = ref(null)
-const selectedIsLabel = ref(true)
-const graphRef        = ref(null)
+const COLOR_PALETTE = [
+  '#2d6a4f', '#1d4e89', '#6b3d1e', '#6a1e6b',
+  '#6b6b1e', '#1e6b6b', '#6b1e1e', '#3d4a5c',
+  '#1e4a6b', '#4a3d6b',
+]
+
+const activeView         = ref(store.views[0] ?? null)
+const selectedEntity     = ref(null)
+const selectedIsLabel    = ref(true)
+const selectedLabelNames = ref([])
+const graphRef           = ref(null)
 
 // Re-sync reactive references when the store document is replaced (e.g. after Restore).
 watch(() => store.document, () => {
@@ -67,8 +99,9 @@ watch(() => store.document, () => {
 })
 
 function selectView(view) {
-  activeView.value     = view
-  selectedEntity.value = null
+  activeView.value         = view
+  selectedEntity.value     = null
+  selectedLabelNames.value = []
 }
 
 function onEntitySelect(selection) {
@@ -76,11 +109,31 @@ function onEntitySelect(selection) {
     selectedEntity.value = null
     return
   }
+  selectedLabelNames.value = []
   selectedEntity.value  = selection.entity
   selectedIsLabel.value = selection.isLabel
 }
 
+function onMultiSelect(labelNames) {
+  selectedLabelNames.value = labelNames
+  if (labelNames.length > 0) selectedEntity.value = null
+}
+
+function applyBulkColour(colour) {
+  for (const name of selectedLabelNames.value) {
+    const label = store.labels.find(l => l.name === name)
+    if (label) label.color = colour ?? null
+  }
+  store.markEdited()
+}
+
+function clearMultiSelect() {
+  selectedLabelNames.value = []
+  graphRef.value?.clearSelection()
+}
+
 function onLabelAddedFromPicker(labelName) {
+  graphRef.value?.afterLabelAdded(labelName)
   const label = store.labels.find(l => l.name === labelName)
   if (label) {
     selectedEntity.value  = label
@@ -98,17 +151,6 @@ function onCanvasDrop(event) {
     const isNew = !activeView.value.labels.includes(name)
     graphRef.value?.addLabelToView(name)
     if (isNew) {
-      // Auto-add rels whose both endpoints are now in the view.
-      // labelSet is built after addLabelToView so it includes the new label.
-      const labelSet = new Set(activeView.value.labels)
-      for (const rel of store.relationshipTypes) {
-        if (activeView.value.relationshipTypes.includes(rel.name)) continue
-        if ((rel.connections ?? []).some(conn =>
-            conn.startLabels.some(startLabel => labelSet.has(startLabel)) &&
-            conn.endLabels.some(endLabel => labelSet.has(endLabel)))) {
-          activeView.value.relationshipTypes.push(rel.name)
-        }
-      }
       store.markEdited()
       const label = store.labels.find(l => l.name === name)
       if (label) {
@@ -164,5 +206,118 @@ onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
   justify-content: center;
   color: var(--text-muted);
   font-size: 14px;
+  text-align: center;
+  padding: 0 40px;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+
+.bulk-colour-panel {
+  width: 270px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-surface);
+  overflow-y: auto;
+}
+
+.bulk-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bulk-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.bulk-close:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.colour-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.palette-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s, border-color 0.1s;
+}
+
+.palette-swatch:hover {
+  transform: scale(1.2);
+}
+
+.palette-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+}
+
+.palette-clear::after {
+  content: '×';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.palette-custom {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px dashed var(--border);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.palette-custom input[type="color"] {
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
 }
 </style>

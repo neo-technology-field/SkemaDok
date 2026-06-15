@@ -1,9 +1,16 @@
 <template>
-  <aside class="view-list-panel">
-    <div class="panel-header" style="display: flex; align-items: center; justify-content: space-between;">
-      Views
-      <Button icon="pi pi-plus" text rounded size="small" @click="startCreate" />
+  <aside class="view-list-panel" :class="{ collapsed }">
+    <div class="panel-header">
+      <template v-if="!collapsed">
+        <span>Views</span>
+        <Button icon="pi pi-plus" text rounded size="small" @click="startCreate" />
+      </template>
+      <button class="collapse-toggle" :title="collapsed ? 'Expand views panel' : 'Collapse views panel'" @click="collapsed = !collapsed">
+        <i :class="collapsed ? 'pi pi-chevron-right' : 'pi pi-chevron-left'" />
+      </button>
     </div>
+
+    <template v-if="!collapsed">
 
     <div v-if="creating" class="create-form">
       <InputText
@@ -57,6 +64,8 @@
       <Button label="Delete view" severity="danger" outlined size="small" fluid @click="deleteActiveView" />
     </div>
 
+    </template>
+
     <Dialog
       v-model:visible="dialogVisible"
       :header="activeView?.name"
@@ -95,6 +104,8 @@ const props = defineProps({
 const emit = defineEmits(['select', 'deleted'])
 
 const store = useSchemaStore()
+
+const collapsed = ref(false)
 
 const creating    = ref(false)
 const newViewName = ref('')
@@ -189,10 +200,39 @@ function deleteActiveView() {
   border-right: 1px solid var(--border);
   background: var(--bg-surface);
   overflow: hidden;
+  transition: width 0.18s ease;
+}
+
+.view-list-panel.collapsed {
+  width: 32px;
 }
 
 .view-list-panel .panel-header {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.collapse-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0;
+}
+
+.collapse-toggle:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 .create-form {

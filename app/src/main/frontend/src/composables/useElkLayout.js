@@ -7,11 +7,6 @@ const ALGO_OPTIONS = {
         'elk.algorithm': 'force',
         'elk.force.iterations': '200',
     },
-    layered: {
-        'elk.algorithm': 'layered',
-        'elk.direction': 'RIGHT',
-        'elk.layered.spacing.nodeNodeBetweenLayers': '150',
-    },
     stress: {
         'elk.algorithm': 'stress',
         'elk.stress.desiredEdgeLength': '300',
@@ -25,15 +20,19 @@ const ALGO_OPTIONS = {
 /**
  * Runs an ELK layout algorithm over the supplied nodes and edges.
  *
- * Self-loops are stripped before submission — ELK cannot route them and they
- * carry no information for rank assignment. Edge routing is intentionally
- * disabled so the result is pure node positions; PolylineEdge handles routing.
+ * Self-loops are stripped before submission — ELK cannot route them and their
+ * virtual waypoints are recomputed by PolylineEdge after layout.
+ *
+ * For the 'layered' algorithm, ORTHOGONAL edge routing is enabled and the
+ * resulting bendpoints are returned alongside node positions so the caller
+ * can store them as explicit waypoints. All other algorithms return only node
+ * positions (edgeWaypoints is empty).
  *
  * @param {Array<{id: string}>} nodes
  * @param {Array<{id: string, source: string, target: string}>} edges
  * @param {Object<string, {width: number, height: number}>} dimensions
- * @param {string} algorithm  One of: 'force', 'layered', 'stress'
- * @returns {Promise<Object<string, {x: number, y: number}>>}
+ * @param {string} algorithm  One of: 'force', 'layered', 'stress', 'tree'
+ * @returns {Promise<{nodes: Object<string, {x: number, y: number}>, edgeWaypoints: Object<string, Array<{x: number, y: number}>>}>}
  */
 export async function computeElkLayout(nodes, edges, dimensions, algorithm = 'force') {
     const elkGraph = {
@@ -59,7 +58,23 @@ export async function computeElkLayout(nodes, edges, dimensions, algorithm = 'fo
 
     const result = await elk.layout(elkGraph)
 
-    return Object.fromEntries(
+    const resultNodes = Object.fromEntries(
         result.children.map(n => [n.id, { x: Math.round(n.x), y: Math.round(n.y) }])
     )
+
+    const edgeWaypoints = {}
+    for (const edge of (result.edges ?? [])) {
+        const section = edge.sections?.[0]
+        if (!section) continue
+        // Only store internal bendPoints, not startPoint/endPoint.
+        // Handles are pinned to 'r'/'l' by the caller, so Vue Flow's edge endpoints
+        // sit at the node boundary already. Including endPoint produces a tiny
+        // vertical closing segment that misdirects the arrowhead and rotates the label.
+        const bendPoints = section.bendPoints ?? []
+        if (bendPoints.length > 0) {
+            edgeWaypoints[edge.id] = bendPoints.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }))
+        }
+    }
+
+    return { nodes: resultNodes, edgeWaypoints }
 }
