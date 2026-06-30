@@ -210,8 +210,12 @@ const LOOP_SIDES = ['right', 'bottom', 'left', 'top']
  * The attachment points (WP1 and WP4) share the same x (right/left loops) or y
  * (top/bottom loops) and lie within the label node bounds, which the endpoint
  * logic uses to route start/end to the correct opposite faces of the node.
+ *
+ * stackIndex: for the auto-placed right side, each successive self-loop on the same node
+ * is pushed further right by (lbw + 20) px so their label badges don't overlap.
+ * Left/top/bottom ignore stackIndex — they are only used for stored (user-dragged) waypoints.
  */
-function loopWaypointsForSide(side, cx, cy, w, h) {
+function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
   const STUB  = 20                      // minimum clearance between box edge and path corner
   const lbw   = labelBgWidth.value      // reltype box width (= vertical extent when rotated 90°)
   const lbh   = labelBgHeight.value     // reltype box height
@@ -221,9 +225,12 @@ function loopWaypointsForSide(side, cx, cy, w, h) {
   switch (side) {
     case 'right': {
       // Vertical far leg: rotated box occupies lbw px vertically — GAP_V must give STUB clearance above/below.
-      const GAP_V = Math.max(20, lbw / 2 - halfH + STUB)
-      const GAP_H = 20
-      const rx = cx + halfW + GAP_H + lbw / 2
+      // Use sharedSelfLoopLbw (max across all co-located self-loops) so every loop on this node
+      // gets the same GAP_V → horizontal stub lines are colinear and merge visually.
+      const effectiveLbw = props.data?.sharedSelfLoopLbw ?? lbw
+      const GAP_V = Math.max(20, effectiveLbw / 2 - halfH + STUB)
+      const GAP_H = 20 + stackIndex * (lbh + 10)   // constant increment matching top/bottom
+      const rx = cx + halfW + GAP_H + effectiveLbw / 2
       return [
         { x: cx + ax, y: cy - halfH - GAP_V },
         { x: rx,      y: cy - halfH - GAP_V },
@@ -232,9 +239,10 @@ function loopWaypointsForSide(side, cx, cy, w, h) {
       ]
     }
     case 'left': {
-      const GAP_V = Math.max(20, lbw / 2 - halfH + STUB)
-      const GAP_H = 20
-      const rx = cx - halfW - GAP_H - lbw / 2
+      const effectiveLbw = props.data?.sharedSelfLoopLbw ?? lbw
+      const GAP_V = Math.max(20, effectiveLbw / 2 - halfH + STUB)
+      const GAP_H = 20 + stackIndex * (lbh + 10)
+      const rx = cx - halfW - GAP_H - effectiveLbw / 2
       return [
         { x: cx - ax, y: cy + halfH + GAP_V },
         { x: rx,      y: cy + halfH + GAP_V },
@@ -245,7 +253,7 @@ function loopWaypointsForSide(side, cx, cy, w, h) {
     case 'top': {
       // Horizontal far leg: unrotated box occupies lbw px horizontally — GAP_H gives STUB clearance left/right.
       const GAP_H = Math.max(20, lbw / 2 - halfW + STUB)
-      const GAP_V = 20
+      const GAP_V = 20 + stackIndex * (lbh + 10)
       const ry = cy - halfH - GAP_V - lbh / 2
       return [
         { x: cx - halfW - GAP_H, y: cy - ay },
@@ -256,7 +264,7 @@ function loopWaypointsForSide(side, cx, cy, w, h) {
     }
     case 'bottom': {
       const GAP_H = Math.max(20, lbw / 2 - halfW + STUB)
-      const GAP_V = 20
+      const GAP_V = 20 + stackIndex * (lbh + 10)
       const ry = cy + halfH + GAP_V + lbh / 2
       return [
         { x: cx + halfW + GAP_H, y: cy + ay },
@@ -278,10 +286,11 @@ function nearestSide(cx, cy, px, py) {
 /**
  * Virtual waypoints injected automatically when no user waypoints exist.
  *
- * Self-loop: four waypoints forming a rectangular loop on the side determined by
- * selfLoopIndex (0=right, 1=bottom, 2=left, 3=top, cycling). Multiple self-loops
- * on the same node are spread to different sides. The user can override by dragging
- * a waypoint — that writes real waypoints, which take precedence over virtual ones.
+ * Self-loop: four waypoints forming a rectangular loop. All auto-placed self-loops
+ * appear on the RIGHT side by default; successive loops (by selfLoopIndex) are pushed
+ * progressively further right so their label badges don't overlap. The user can override
+ * by dragging a waypoint to a different side — that writes stored waypoints which take
+ * precedence over virtual ones.
  *
  * Parallel edges: two waypoints offset perpendicularly so bundled edges fan out and
  * their labels sit on a centred, horizontal segment.
@@ -293,8 +302,8 @@ const virtualWaypoints = computed(() => {
     if (waypoints.value.length > 0) return null
     const geo = nodeGeometry.value
     if (!geo) return null
-    const side = LOOP_SIDES[(props.data?.selfLoopIndex ?? 0) % 4]
-    return loopWaypointsForSide(side, geo.scx, geo.scy, geo.sw, geo.sh)
+    const stackIndex = props.data?.selfLoopIndex ?? 0
+    return loopWaypointsForSide('right', geo.scx, geo.scy, geo.sw, geo.sh, stackIndex)
   }
   const offset = props.data?.parallelOffset ?? 0
   if (offset === 0 || waypoints.value.length > 0) return null
@@ -584,7 +593,8 @@ function startLoopDrag(event) {
     if (!geo) return
     const flowPos = screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
     const side = nearestSide(geo.scx, geo.scy, flowPos.x, flowPos.y)
-    setWaypoints?.(props.id, loopWaypointsForSide(side, geo.scx, geo.scy, geo.sw, geo.sh))
+    const stackIndex = props.data?.selfLoopIndex ?? 0
+    setWaypoints?.(props.id, loopWaypointsForSide(side, geo.scx, geo.scy, geo.sw, geo.sh, stackIndex))
   }
 
   function onMouseMove(e) {

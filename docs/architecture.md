@@ -234,6 +234,20 @@ label. TAGs with zero or multiple ENTITY co-labels are left for manual annotatio
 preserves the role through re-collect → merge cycles (role is treated as a user annotation
 once set).
 
+### Authentication
+
+`CollectCommand` uses a picocli `@ArgGroup(exclusive = true)` to make the two
+authentication modes mutually exclusive:
+
+| Flag        | Mode                      | Token type                             |
+|-------------|---------------------------|----------------------------------------|
+| `-u` / `-p` | Username + password       | `AuthTokens.basic(username, password)` |
+| `--token`   | Bearer token (SSO / Aura) | `AuthTokens.bearer(token)`             |
+
+`SchemaCollector.collect()` accepts a `neo4j.driver.AuthToken` rather than raw credential
+strings. The caller composes the token type before passing it to the collector, so
+`SchemaCollector` itself is authentication-agnostic.
+
 ---
 
 ## 5. Merger Design

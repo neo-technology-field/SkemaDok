@@ -452,7 +452,7 @@ class SchemaCollectorIT {
 
     private SchemaDocument collect() {
         // Threshold=2 keeps the test data unaffected while still exercising the grouping path.
-        return new SchemaCollector().collect(neo4j.getBoltUrl(), "neo4j", ADMIN_PASSWORD, "neo4j", 2);
+        return new SchemaCollector().collect(neo4j.getBoltUrl(), AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
     }
 
     private LabelInfo findLabel(SchemaDocument doc, String name) {
