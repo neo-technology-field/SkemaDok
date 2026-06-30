@@ -360,20 +360,20 @@ The chip row is only visible when `chipTags.length > 0`.
 ### 6.3 Self-Loop Layout
 
 When a relationship type has the same label at both start and end, `SchemaGraph` detects it as a self-loop and assigns
-it a `selfLoopIndex` (0-based, incremented per node). Multiple self-loops on the same node are distributed to different
-sides:
+it a `selfLoopIndex` (0-based position within the edge group for that node). All auto-placed self-loops appear on the
+**right** side of the node; each successive slot is pushed `lbh + 10 = 28 px` further right.
 
-```
-selfLoopIndex  →  side
-0              →  right
-1              →  bottom
-2              →  left
-3              →  top
-4+             →  cycles back to right, etc.
-```
+`flowEdges` also pre-computes `sharedSelfLoopLbw` — the maximum label-badge width across all self-loops on the same
+node. This value is passed through `edge.data` to every co-located loop so that:
 
-`SchemaGraph` also maintains a `selfLoopNodes` set and adds `LOOP_EXTENT` extra horizontal clearance to the auto-layout
-bounding box so the rectangular self-loop path does not overlap adjacent nodes.
+- `GAP_V` (the vertical clearance above/below the node box) is identical for all loops on the node, keeping the
+  top and bottom horizontal stub lines colinear and visually merged into a single line.
+- The stacking increment is constant regardless of individual label lengths, giving equal spacing between loops.
+
+The user can drag a loop to any side by grabbing its reltype badge. When a loop is dragged, it keeps its assigned slot
+index (`selfLoopIndex`) on the new side, so multiple loops dragged to the same side stack consistently. The
+**Reset all loops on this node** context-menu item clears stored waypoints for all self-loops on the right-clicked
+node, reverting them to auto-placement on the right.
 
 See §8.2 (Self-Loop Rendering) for how `PolylineEdge` turns the index into actual waypoints.
 
@@ -438,7 +438,46 @@ Flow overwrites the stale values.
 On mount the component reads `view.layout` and restores all positions. After drag-stop a **600 ms debounce** calls
 `store.markEdited()`. Nothing reaches disk until Save.
 
-### 6.6 LabelNode Size Calculation
+### 6.6 Vue Flow Store Access and Custom Fit-View
+
+**Store access via template ref** — `useVueFlow()` called in a *parent* component
+(i.e. `SchemaGraph`, which renders `<VueFlow>` as a child) injects from a separate,
+empty store rather than the child's store. `SchemaGraph` therefore accesses the Vue
+Flow API via a template ref:
+
+```html
+<VueFlow ref="vfRef" ...>
+```
+
+Properties exposed through `vfRef.value` are auto-unwrapped by Vue's `proxyRefs`
+(the mechanism used by `__expose`). This means you access `vfRef.value.getNodes`
+directly as an array, not as a `ComputedRef` — no `.value` suffix.
+
+**Custom fit-view** — `fitViewWithLoops(padding = 0.05)` replaces the built-in
+`fitView()` call. It computes a content bounding box that includes both node
+rectangles and self-loop path extents:
+
+- For auto-placed (right-side) loops with no stored waypoints: calls `selfLoopBounds()`
+  which mirrors the `loopWaypointsForSide` geometry.
+- For user-dragged loops with stored waypoints: reads the waypoint coordinates directly.
+
+The bounding box is then used to compute a zoom level and viewport origin, which are
+applied via `vfRef.value.setViewport({ x, y, zoom })`.
+
+**Initialisation timing** — two plain boolean flags coordinate the single initial fit:
+
+```
+_paneReady   ← set true by @pane-ready   (D3 zoom + container dimensions ready)
+_nodesReady  ← set true by @nodes-initialized  (all node DOM dimensions measured)
+```
+
+`_attemptInitFit()` fires `fitViewWithLoops()` once both flags are true. Plain
+booleans (not `ref()`) avoid accidental reactive dependencies that could cause
+repeated re-fitting in production.
+
+---
+
+### 6.7 LabelNode Size Calculation
 
 `LabelNode.vue` has no explicit width/height set in JavaScript. Vue Flow measures the rendered DOM element after mount
 using a `ResizeObserver`. These measured dimensions are stored in `nodeDimensions` in `SchemaGraph.vue`.
@@ -471,7 +510,7 @@ No display properties:    height = 40px,  width ≈ 160px
 4 display properties:     height = 40 + (4×21) + 14 = 138px
 ```
 
-### 6.7 Centre-Snap on Drag
+### 6.8 Centre-Snap on Drag
 
 When a node is dropped, it snaps horizontally to the nearest other node's X-axis if the gap is ≤ 12 px.
 
@@ -487,7 +526,7 @@ When a node is dropped, it snaps horizontally to the nearest other node's X-axis
 
 This keeps horizontal columns aligned without a grid.
 
-### 6.8 GroupNode Size Calculation
+### 6.9 GroupNode Size Calculation
 
 In **Boxes** mode, parent labels become `GroupNode` containers. Their size must enclose all child label nodes with
 padding.
@@ -535,7 +574,7 @@ groupWidth  = max(maxX - minX + PAD_L + PAD_R,  200px)
 groupHeight = max(maxY - minY + PAD_T + PAD_B,   80px) + topOffset
 ```
 
-### 6.9 Parallel Edge Offset
+### 6.10 Parallel Edge Offset
 
 When multiple relationship types connect the same pair of labels, edges are fanned out perpendicularly:
 
@@ -563,7 +602,7 @@ For edges with manual waypoints, no virtual waypoints are added — the user's w
 
 Edge IDs encode the parallel pair: `${relName}--${startLabel}--${endLabel}`
 
-### 6.10 Edge Waypoints
+### 6.11 Edge Waypoints
 
 `PolylineEdge.vue` renders edges as polylines. Users can:
 
@@ -624,7 +663,7 @@ Midpoint handles appear on hover; existing waypoint knobs are hidden by default 
 }
 ```
 
-### 6.11 Auto-Layout (ELK)
+### 6.12 Auto-Layout (ELK)
 
 `SchemaGraph.vue` has a one-shot **Auto-layout** button in the Vue Flow Controls widget. It runs ELK over all nodes in
 the current view and writes computed positions back into `savedPositions` / `view.layout.nodes`.
@@ -937,23 +976,34 @@ forming a rectangular path around one side of the node.
 ```
      WP1 ──────────────── WP2
       │                    │
-      │   ┌─ NodeName ─┐   │   ← reltype label rendered at WP1→WP2 midpoint
+      │   ┌─ NodeName ─┐   │   ← reltype label rendered at WP2→WP3 midpoint, rotated 90°
       │   │            │   │
       │   └────────────┘   │
      WP4 ──────────────── WP3
 ```
 
-Gap sizes adapt to the label box width and the node dimensions:
+For **right/left** sides the label is rotated 90°, so its visual horizontal extent is `lbh` (badge height, ≈ 18 px) and
+its vertical extent is `effectiveLbw` (badge width). Gap sizes are computed from the shared label-width value:
 
 ```
-GAP_V  = max(20, labelBgWidth / 2 − nodeHalfHeight + STUB)
-GAP_H  = 20
+effectiveLbw = sharedSelfLoopLbw ?? labelBgWidth   // max lbw across all co-located self-loops
+GAP_V  = max(20, effectiveLbw / 2 − nodeHalfHeight + STUB)
+GAP_H  = 20 + stackIndex × (lbh + 10)              // constant 28 px increment per slot
+far leg x (right): cx + nodeHalfWidth + GAP_H + effectiveLbw / 2
 STUB   = 20
 ```
 
+Using `effectiveLbw` (the same value for all loops on the node) ensures `GAP_V` is identical across loops, so the top
+and bottom horizontal stub lines are colinear and render as a single merged line. The stacking increment `lbh + 10 = 28 px`
+is constant, giving a 10 px gap between adjacent rotated badge edges — matching the gap used for top/bottom loops.
+
+For **top/bottom** sides the label is not rotated. `GAP_H` (horizontal clearance beyond the node width) is computed per
+edge from its own `lbw`, but for typical label lengths this value is floored at 20 px for all loops, so the vertical
+side lines are colinear and merge naturally. The stacking increment is also `lbh + 10`.
+
 **Dragging** — individual waypoint handles are hidden for self-loops. The user drags the loop by its reltype badge. On
-mouse-up, `nearestSide()` determines which side the badge was released over, then regenerates all four waypoints for
-that side.
+pointer-up, `nearestSide()` determines which side the badge was released over, then regenerates all four waypoints for
+that side using the loop's `selfLoopIndex` as the slot, so co-located loops dragged to the same side stack correctly.
 
 ---
 

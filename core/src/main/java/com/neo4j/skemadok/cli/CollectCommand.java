@@ -5,8 +5,11 @@ import com.neo4j.skemadok.collector.RelTypeGrouper;
 import com.neo4j.skemadok.collector.SchemaCollector;
 import com.neo4j.skemadok.model.RelationshipTypeInfo;
 import com.neo4j.skemadok.model.SchemaDocument;
+import org.neo4j.driver.AuthToken;
+import org.neo4j.driver.AuthTokens;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
@@ -30,12 +33,27 @@ public class CollectCommand implements Callable<Integer> {
             description = "Neo4j Bolt URI (e.g. bolt://localhost:7687 or neo4j+s://xxxxx.databases.neo4j.io)")
     private String uri;
 
-    @Option(names = {"-u", "--username"}, required = true, description = "Database username")
-    private String username;
+    @ArgGroup(multiplicity = "1")
+    private AuthOptions authOptions;
 
-    @Option(names = {"-p", "--password"}, required = true, description = "Database password",
-            interactive = true, arity = "0..1", echo = false)
-    private char[] password;
+    static class AuthOptions {
+        @ArgGroup(exclusive = false, multiplicity = "1")
+        BasicAuth basic;
+
+        @Option(names = {"--token"},
+                description = "Bearer token for SSO-enabled Neo4j instances. Obtain from Neo4j Browser "
+                        + "or your identity provider before running this command.")
+        String token;
+
+        static class BasicAuth {
+            @Option(names = {"-u", "--username"}, required = true, description = "Database username")
+            String username;
+
+            @Option(names = {"-p", "--password"}, required = true, description = "Database password",
+                    interactive = true, arity = "0..1")
+            char[] password;
+        }
+    }
 
     @Option(names = {"-d", "--database"}, defaultValue = "neo4j",
             description = "Target database name (default: ${DEFAULT-VALUE})")
@@ -65,7 +83,10 @@ public class CollectCommand implements Callable<Integer> {
     public Integer call() {
         log.info("Connecting to {} (database: {})…", uri, database);
         try {
-            SchemaDocument doc = collector.collect(uri, username, new String(password), database, groupThreshold);
+            AuthToken authToken = authOptions.token != null
+                    ? AuthTokens.bearer(authOptions.token)
+                    : AuthTokens.basic(authOptions.basic.username, new String(authOptions.basic.password));
+            SchemaDocument doc = collector.collect(uri, authToken, database, groupThreshold);
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(outputFile.toFile(), doc);
 
             long grouped = doc.getRelationshipTypes().stream().filter(RelationshipTypeInfo::isParameterized).count();

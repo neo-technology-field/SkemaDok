@@ -24,8 +24,11 @@
     :edges-updatable="false"
     :snap-to-grid="true"
     :snap-grid="[20, 20]"
+    ref="vfRef"
+    :min-zoom="0.05"
     multi-selection-key-code="Shift"
-    fit-view-on-init
+    @pane-ready="onPaneReady"
+    @nodes-initialized="onNodesInitialized"
     @nodes-change="onNodesChange"
     @node-drag-start="onNodeDragStart"
     @node-drag="onNodeDrag"
@@ -38,6 +41,14 @@
   >
     <Background pattern-color="#3a3d60" :gap="24" />
     <Controls position="top-right" :show-interactive="false">
+      <template #control-fit-view>
+        <ControlButton title="Fit view" @click="fitViewWithLoops()">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
+               fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>
+          </svg>
+        </ControlButton>
+      </template>
       <ControlButton
         :title="isLayingOut ? 'Laying out…' : 'Auto-layout'"
         :disabled="isLayingOut"
@@ -404,6 +415,21 @@ const flowEdges = computed(() => {
   const edges = []
   for (const { canonical, items: group } of Object.values(groups)) {
     const n = group.length
+
+    // Pre-compute the shared lbw for self-loops in this group so that all loops
+    // on the same node use the same GAP_V and the same far-leg offset — this
+    // makes the horizontal stub lines colinear (they merge visually) and gives
+    // equal spacing between stacked loops on right/left sides.
+    const selfLoops = group.filter(c => c.start === c.end)
+    const sharedSelfLoopLbw = selfLoops.length > 0
+      ? Math.max(...selfLoops.map(c => Math.max(
+          c.displayName.length * 7.5 + 12,
+          ...(c.displayProperties.length
+              ? c.displayProperties.map(p => p.length * 6.5 + 12)
+              : [0])
+        )))
+      : null
+
     group.forEach((c, idx) => {
       const isSelf = c.start === c.end
       let parallelOffset = (!isSelf && n > 1) ? (idx - (n - 1) / 2) * SPACING : 0
@@ -427,7 +453,8 @@ const flowEdges = computed(() => {
         targetHandle: hasElkRoute ? 'l' : undefined,
         data:   {
           label: c.displayName, parallelOffset,
-          selfLoopIndex: isSelf ? idx : undefined,
+          selfLoopIndex:      isSelf ? idx : undefined,
+          sharedSelfLoopLbw:  isSelf ? sharedSelfLoopLbw : undefined,
           displayProperties:    c.displayProperties,
           annotatedDisplayProps: c.annotatedDisplayProps,
         }
@@ -684,7 +711,7 @@ async function runAutoLayout() {
 
     debouncedSave()
     await nextTick()
-    fitView({ padding: 0.15 })
+    fitViewWithLoops(0.15)
   } finally {
     isLayingOut.value = false
   }
@@ -718,7 +745,126 @@ function addLabelToView(labelName) {
   afterLabelAdded(labelName)
 }
 
-const { findNode, getNodes, getSelectedNodes, fitView } = useVueFlow()
+// SchemaGraph is the parent of VueFlow; useVueFlow() here creates a separate empty store
+// (inject(VueFlow) cannot reach what a child provides). Node-lookup and viewport operations
+// use vfRef — a template ref on <VueFlow> that gives the correctly-scoped store directly.
+const { getSelectedNodes } = useVueFlow()
+const vfRef = ref(null)
+
+// Plain booleans (not reactive refs) avoid reactive-dependency issues in production.
+let _paneReady   = false
+let _nodesReady  = false
+let _initFitDone = false
+
+function _attemptInitFit() {
+  if (_initFitDone || !_paneReady || !_nodesReady) return
+  _initFitDone = true
+  fitViewWithLoops()
+}
+
+function onPaneReady()        { _paneReady  = true; _attemptInitFit() }
+function onNodesInitialized() { _nodesReady = true; _attemptInitFit() }
+
+/**
+ * Returns the bounding box of a single auto-placed self-loop edge. All self-loops
+ * are placed on the right side by default; selfLoopIndex K pushes the far leg further
+ * right by K * (lbh + 10) px to match PolylineEdge's loopWaypointsForSide stacking.
+ *
+ * @param {string}  source         - node id
+ * @param {number}  selfLoopIndex  - per-node self-loop counter (0-based)
+ * @param {string}  label          - relationship display name (fallback for lbw)
+ * @param {number|null} sharedLbw  - pre-computed max lbw across all self-loops on this node
+ * @returns {{ minX: number, minY: number, maxX: number, maxY: number } | null}
+ */
+function selfLoopBounds(source, selfLoopIndex, label, sharedLbw) {
+  const node = vfRef.value?.findNode?.(source)
+  if (!node) return null
+  const w    = node.dimensions?.width  ?? 160
+  const h    = node.dimensions?.height ?? 40
+  const cx   = node.position.x + w / 2
+  const cy   = node.position.y + h / 2
+  const halfH = h / 2
+  const lbw  = sharedLbw ?? ((label?.length ?? 4) * 7.5 + 12)
+  const lbh  = 18
+  const STUB = 20
+  // Mirror the right-side geometry from PolylineEdge's loopWaypointsForSide.
+  // GAP_H uses lbh + 10 (constant) so spacing matches top/bottom and is equal across loops.
+  const GAP_V = Math.max(20, lbw / 2 - halfH + STUB)
+  const GAP_H = 20 + selfLoopIndex * (lbh + 10)
+  return {
+    minX: node.position.x,
+    maxX: cx + w / 2 + GAP_H + lbw / 2,
+    minY: cy - halfH - GAP_V,
+    maxY: cy + halfH + GAP_V,
+  }
+}
+
+/**
+ * Fits the viewport to the full content bounding box — node rectangles extended
+ * by the actual self-loop waypoint extents. Uses the VueFlow instance from @init
+ * (vfRef) rather than useVueFlow() which returns a separate empty store when
+ * called from a parent component.
+ *
+ * @param {number} [padding=0.1] - fractional padding applied uniformly on each side
+ */
+function fitViewWithLoops(padding = 0.05) {
+  const vf = vfRef.value
+  if (!vf) return
+  // vfRef.value is wrapped with proxyRefs by Vue's __expose, so ref properties are
+  // auto-unwrapped: access vf.getNodes directly (not vf.getNodes.value), same for
+  // dimensions, minZoom, maxZoom.
+  const nodes = vf.getNodes
+  if (!nodes?.length) return
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const node of nodes) {
+    const w = node.dimensions?.width  ?? 160
+    const h = node.dimensions?.height ?? 40
+    minX = Math.min(minX, node.position.x)
+    minY = Math.min(minY, node.position.y)
+    maxX = Math.max(maxX, node.position.x + w)
+    maxY = Math.max(maxY, node.position.y + h)
+  }
+
+  for (const edge of flowEdges.value) {
+    if (edge.data?.selfLoopIndex == null) continue
+    const stored = localWaypoints.value[edge.id]
+    if (stored?.length) {
+      // User-positioned loop — waypoints are the actual path; use them directly.
+      for (const wp of stored) {
+        minX = Math.min(minX, wp.x)
+        minY = Math.min(minY, wp.y)
+        maxX = Math.max(maxX, wp.x)
+        maxY = Math.max(maxY, wp.y)
+      }
+    } else {
+      // Auto-placed on right side — compute synthetic bounds matching PolylineEdge geometry.
+      const b = selfLoopBounds(edge.source, edge.data.selfLoopIndex, edge.data.label, edge.data.sharedSelfLoopLbw)
+      if (!b) continue
+      minX = Math.min(minX, b.minX)
+      minY = Math.min(minY, b.minY)
+      maxX = Math.max(maxX, b.maxX)
+      maxY = Math.max(maxY, b.maxY)
+    }
+  }
+
+  const vw = vf.dimensions?.width
+  const vh = vf.dimensions?.height
+  if (!vw || !vh) return
+
+  const contentW = maxX - minX
+  const contentH = maxY - minY
+  if (contentW <= 0 || contentH <= 0) return
+
+  const rawZoom = Math.min(
+    (vw * (1 - 2 * padding)) / contentW,
+    (vh * (1 - 2 * padding)) / contentH
+  )
+  const zoom = Math.min(Math.max(rawZoom, vf.minZoom ?? 0.05), vf.maxZoom ?? 2)
+  const centerX = (minX + maxX) / 2
+  const centerY = (minY + maxY) / 2
+  vf.setViewport({ x: vw / 2 - centerX * zoom, y: vh / 2 - centerY * zoom, zoom })
+}
 
 // Propagate multi-selection state to parent after Vue Flow commits selection changes.
 watch(getSelectedNodes, (nodes) => {
@@ -727,20 +873,18 @@ watch(getSelectedNodes, (nodes) => {
 })
 
 function clearSelection() {
-  for (const n of getNodes.value) n.selected = false
+  for (const n of (vfRef.value?.getNodes ?? [])) n.selected = false
   emit('multi-select', [])
   emit('select', null)
 }
 
 function selectNode(labelName) {
-  for (const n of getNodes.value) {
-    n.selected = false
-  }
-  const node = findNode(labelName)
+  for (const n of (vfRef.value?.getNodes ?? [])) n.selected = false
+  const node = vfRef.value?.findNode?.(labelName)
   if (node) node.selected = true
 }
 
-defineExpose({ addLabelToView, afterLabelAdded, clearRelWaypoints, selectNode, clearSelection })
+defineExpose({ addLabelToView, afterLabelAdded, clearRelWaypoints, selectNode, clearSelection, fitViewWithLoops })
 
 // ---- Selection ---------------------------------------------------------
 
@@ -763,7 +907,7 @@ function onEdgeClick({ edge }) {
 }
 
 function onPaneClick() {
-  for (const n of getNodes.value) n.selected = false
+  for (const n of (vfRef.value?.getNodes ?? [])) n.selected = false
   emit('multi-select', [])
   emit('select', null)
 }
@@ -867,6 +1011,7 @@ function onEdgeContextMenu({ edge, event }) {
   if (edge.id.startsWith('__extends__')) return
   event.preventDefault()
   const relName = edge.data?.label
+  const isSelfLoop = edge.source === edge.target
   contextMenuItems.value = [
     {
       label: 'Delete',
@@ -891,7 +1036,18 @@ function onEdgeContextMenu({ edge, event }) {
           }
         }
       }
-    }
+    },
+    ...(isSelfLoop ? [{
+      label: 'Reset all loops on this node',
+      command: () => {
+        for (const e of flowEdges.value) {
+          if (e.source !== e.target || e.source !== edge.source) continue
+          delete localWaypoints.value[e.id]
+          if (props.view.layout?.edgeWaypoints) delete props.view.layout.edgeWaypoints[e.id]
+        }
+        debouncedSave()
+      }
+    }] : [])
   ]
   contextMenuRef.value.show(event)
 }

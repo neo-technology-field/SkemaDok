@@ -63,6 +63,17 @@ java -jar skemadok-collector-0.1.0-SNAPSHOT-exec.jar collect \
 
 `--password` without a value prompts interactively — the password never appears in shell history.
 
+If the Neo4j instance is protected by SSO, pass a bearer token instead of username and password:
+
+```bash
+java -jar skemadok-collector-0.1.0-SNAPSHOT-exec.jar collect \
+  --uri neo4j+s://xxxxx.databases.neo4j.io \
+  --token eyJhbGci... \
+  --output schema.json
+```
+
+`--token` and `--username`/`--password` are mutually exclusive.
+
 The collector uses only read operations and native Neo4j procedures (`CALL db.schema.*`, `SHOW INDEXES`,
 `SHOW CONSTRAINTS`). No APOC, no writes.
 

@@ -45,16 +45,16 @@ public class SchemaCollector {
      * Runs a full schema introspection against the target database.
      *
      * @param uri            Bolt URI (e.g. bolt://localhost:7687)
-     * @param username       database username
-     * @param password       database password
+     * @param authToken      driver auth token — use {@link AuthTokens#basic} for username/password
+     *                       or {@link AuthTokens#bearer} for SSO
      * @param database       target database name
      * @param groupThreshold minimum number of instances required to collapse a group of
      *                       parameterised relationship type names into a single grouped entry
      * @return collected schema document; user annotations are added later via the UI
      */
-    public SchemaDocument collect(String uri, String username, String password, String database, int groupThreshold) {
+    public SchemaDocument collect(String uri, AuthToken authToken, String database, int groupThreshold) {
 
-        try (var driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password))) {
+        try (var driver = GraphDatabase.driver(uri, authToken)) {
             driver.verifyConnectivity();
             log.info("Connected to '{}'", uri);
             var config = SessionConfig.builder().withDatabase(database).build();
