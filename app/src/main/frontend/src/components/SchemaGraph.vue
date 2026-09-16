@@ -101,6 +101,7 @@ import { useSchemaStore } from '../stores/schema.js'
 import ContextMenu from 'primevue/contextmenu'
 import { computeElkLayout }   from '../composables/useElkLayout.js'
 import { computeDagreLayout } from '../composables/useDagreLayout.js'
+import { computeAnchors }     from '../composables/useConnectionPoints.js'
 import { relDisplayName } from '../utils/format.js'
 
 const props = defineProps({
@@ -477,6 +478,29 @@ const flowEdges = computed(() => {
         })
       }
     }
+  }
+
+  // Discrete connection-point assignment: each box side has 3 fixed points;
+  // edges attach to the side nearest their other endpoint and are bundled
+  // onto those points in an order that keeps edges sharing a side from
+  // crossing. Computed once here (full-graph visibility) and read by
+  // PolylineEdge/InheritanceEdge instead of each recomputing its own
+  // border intersection.
+  const nodeGeom = new Map()
+  for (const node of flowNodes.value) {
+    const w = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width  ?? 160
+    const h = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height ?? 80
+    nodeGeom.set(node.id, { cx: node.position.x + w / 2, cy: node.position.y + h / 2, w, h })
+  }
+  const anchors = computeAnchors(
+    nodeGeom,
+    edges.map(e => ({ id: e.id, source: e.source, target: e.target, isSelfLoop: e.source === e.target }))
+  )
+  for (const edge of edges) {
+    const anchor = anchors.get(edge.id)
+    if (!anchor) continue
+    edge.data.sourceAnchor = anchor.sourceAnchor
+    edge.data.targetAnchor = anchor.targetAnchor
   }
 
   return edges

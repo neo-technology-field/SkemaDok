@@ -6,8 +6,9 @@
   - Hollow open-triangle arrowhead (UML generalisation style)
   - Muted colour so it reads as structural metadata, not data flow
 
-  Reuses the same bboxEdgePoint geometry as PolylineEdge but without
-  waypoints — inheritance edges are always straight lines.
+  Attaches to the discrete {side, point} anchor SchemaGraph.vue computed
+  for it (see useConnectionPoints.js) — inheritance edges share the same
+  per-node connection-point pool as relationship edges.
 -->
 <template>
   <g v-if="nodeGeometry" class="inheritance-edge">
@@ -32,6 +33,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
+import { resolveAnchor } from '../composables/useConnectionPoints.js'
 
 const props = defineProps({
   id:       { type: String,  required: true },
@@ -41,21 +43,11 @@ const props = defineProps({
   sourceY:  { type: Number, required: true },
   targetX:  { type: Number, required: true },
   targetY:  { type: Number, required: true },
+  data:     Object,
   selected: { type: Boolean, default: false }
 })
 
 const { findNode } = useVueFlow()
-
-function bboxEdgePoint(cx, cy, w, h, tx, ty) {
-  const dx = tx - cx
-  const dy = ty - cy
-  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: cx, y: cy }
-  const t = Math.min(
-    (w / 2) / (Math.abs(dx) || Infinity),
-    (h / 2) / (Math.abs(dy) || Infinity)
-  )
-  return { x: cx + dx * t, y: cy + dy * t }
-}
 
 const nodeGeometry = computed(() => {
   const src = findNode(props.source)
@@ -75,9 +67,8 @@ const nodeGeometry = computed(() => {
   }
 })
 
-// Overlap-aware endpoints: when the two boxes share an axis range, the edge
-// runs level (horizontal or vertical) through the overlap. Falls back to the
-// centre-to-centre ray clip when boxes are diagonally separated.
+// Endpoints resolve to the discrete {side, point} anchor computed by
+// SchemaGraph.vue — falls back to box centres if not yet computed.
 const endpoints = computed(() => {
   const g = nodeGeometry.value
   if (!g) {
@@ -86,33 +77,17 @@ const endpoints = computed(() => {
       end:   { x: props.targetX, y: props.targetY }
     }
   }
-  const sLeft = g.scx - g.sw / 2, sRight = g.scx + g.sw / 2
-  const sTop  = g.scy - g.sh / 2, sBot   = g.scy + g.sh / 2
-  const tLeft = g.tcx - g.tw / 2, tRight = g.tcx + g.tw / 2
-  const tTop  = g.tcy - g.th / 2, tBot   = g.tcy + g.th / 2
-
-  const yOverlap = Math.min(sBot, tBot) - Math.max(sTop, tTop)
-  const xOverlap = Math.min(sRight, tRight) - Math.max(sLeft, tLeft)
-  const dx = g.tcx - g.scx
-  const dy = g.tcy - g.scy
-
-  if (yOverlap > 0 && Math.abs(dx) >= Math.abs(dy)) {
-    const y = (Math.max(sTop, tTop) + Math.min(sBot, tBot)) / 2
-    const sx = dx >= 0 ? sRight : sLeft
-    const ex = dx >= 0 ? tLeft  : tRight
-    return { start: { x: sx, y }, end: { x: ex, y } }
+  const sourceAnchor = props.data?.sourceAnchor
+  const targetAnchor = props.data?.targetAnchor
+  if (sourceAnchor && targetAnchor) {
+    return {
+      start: resolveAnchor({ cx: g.scx, cy: g.scy, w: g.sw, h: g.sh }, sourceAnchor),
+      end:   resolveAnchor({ cx: g.tcx, cy: g.tcy, w: g.tw, h: g.th }, targetAnchor)
+    }
   }
-
-  if (xOverlap > 0 && Math.abs(dy) > Math.abs(dx)) {
-    const x = (Math.max(sLeft, tLeft) + Math.min(sRight, tRight)) / 2
-    const sy = dy >= 0 ? sBot : sTop
-    const ey = dy >= 0 ? tTop : tBot
-    return { start: { x, y: sy }, end: { x, y: ey } }
-  }
-
   return {
-    start: bboxEdgePoint(g.scx, g.scy, g.sw, g.sh, g.tcx, g.tcy),
-    end:   bboxEdgePoint(g.tcx, g.tcy, g.tw, g.th, g.scx, g.scy)
+    start: { x: g.scx, y: g.scy },
+    end:   { x: g.tcx, y: g.tcy }
   }
 })
 

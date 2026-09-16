@@ -135,6 +135,7 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
+import { resolveAnchor } from '../composables/useConnectionPoints.js'
 
 const props = defineProps({
   id:       { type: String,  required: true },
@@ -162,23 +163,6 @@ const waypoints = computed(() => localWaypoints?.value?.[props.id] ?? [])
 
 const isSelfLoop = computed(() => props.source === props.target)
 
-/**
- * Returns the point where the ray from (cx, cy) toward (tx, ty) exits
- * a rectangle centred at (cx, cy) with dimensions w × h.
- */
-function bboxEdgePoint(cx, cy, w, h, tx, ty) {
-  const dx = tx - cx
-  const dy = ty - cy
-  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: cx, y: cy }
-  const hw = w / 2
-  const hh = h / 2
-  const t = Math.min(
-    hw / (Math.abs(dx) || Infinity),
-    hh / (Math.abs(dy) || Infinity)
-  )
-  return { x: cx + dx * t, y: cy + dy * t }
-}
-
 // Node geometry (centres + dimensions) — drives all other edge calculations.
 // GroupNodes carry pre-computed dimensions in data to avoid waiting for DOM measurement.
 const nodeGeometry = computed(() => {
@@ -196,6 +180,24 @@ const nodeGeometry = computed(() => {
     tcx: tgtNode.position.x + tw / 2,
     tcy: tgtNode.position.y + th / 2,
     tw, th
+  }
+})
+
+// Resolved connection-point anchors (see useConnectionPoints.js) — the
+// actual per-side attachment points, which can legitimately differ in
+// count between a pair's two ends (e.g. a crowded side collapsing 2 edges
+// onto 1 point while the other, uncontested side keeps them on 2). The
+// parallel-offset waypoints below are computed relative to THIS specific
+// line rather than the box-centre line, so that asymmetry still fans out
+// cleanly instead of crossing.
+const resolvedAnchors = computed(() => {
+  const geo = nodeGeometry.value
+  const sourceAnchor = props.data?.sourceAnchor
+  const targetAnchor = props.data?.targetAnchor
+  if (!geo || !sourceAnchor || !targetAnchor) return null
+  return {
+    start: resolveAnchor({ cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh }, sourceAnchor),
+    end:   resolveAnchor({ cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th }, targetAnchor)
   }
 })
 
@@ -309,8 +311,11 @@ const virtualWaypoints = computed(() => {
   if (offset === 0 || waypoints.value.length > 0) return null
   const geo = nodeGeometry.value
   if (!geo) return null
-  const dx = geo.tcx - geo.scx
-  const dy = geo.tcy - geo.scy
+  const anchors = resolvedAnchors.value
+  const start = anchors?.start ?? { x: geo.scx, y: geo.scy }
+  const end   = anchors?.end   ?? { x: geo.tcx, y: geo.tcy }
+  const dx = end.x - start.x
+  const dy = end.y - start.y
   const len = Math.sqrt(dx * dx + dy * dy)
   if (len < 1) return null
   // Right-hand perpendicular in screen space (y-axis points down)
@@ -319,17 +324,23 @@ const virtualWaypoints = computed(() => {
   const ox = px * offset
   const oy = py * offset
   return [
-    { x: geo.scx + dx / 3 + ox, y: geo.scy + dy / 3 + oy },
-    { x: geo.scx + dx * 2 / 3 + ox, y: geo.scy + dy * 2 / 3 + oy }
+    { x: start.x + dx / 3 + ox, y: start.y + dy / 3 + oy },
+    { x: start.x + dx * 2 / 3 + ox, y: start.y + dy * 2 / 3 + oy }
   ]
 })
 
 /**
  * Computes start/end points on node borders.
- * Direction respects user waypoints first, then the auto virtual midpoint.
- * Without waypoints, an overlap-aware fallback prefers level horizontal or
- * vertical edges when the two node bounding boxes share an axis range — this
- * lets the user level an edge by moving boxes so their extents overlap.
+ *
+ * Self-loops always use orthogonal border attachment, identified from the
+ * waypoints' position relative to the node bounding box (unchanged from
+ * before — this already matches the fixed right-side placement the
+ * discrete connection-point scheme reserves for self-loops).
+ *
+ * Every other edge terminates on the discrete {side, point} anchor
+ * SchemaGraph.vue computed for it (see useConnectionPoints.js) regardless
+ * of routing — waypoints only bend the line between those two fixed
+ * points, they never move the attachment itself.
  */
 const edgeEndpoints = computed(() => {
   const geo = nodeGeometry.value
@@ -340,15 +351,10 @@ const edgeEndpoints = computed(() => {
     }
   }
   const { scx, scy, sw, sh, tcx, tcy, tw, th } = geo
-  const vwp = virtualWaypoints.value
 
-  if (waypoints.value.length > 0 || vwp) {
-    // Self-loops always use orthogonal border attachment: identify which side the arc
-    // is on from WP1's position relative to the node bounding box, then clamp the
-    // start/end to the matching border. Applies to both virtual and user waypoints so
-    // dragging the badge never produces diagonal exit segments.
-    if (isSelfLoop.value) {
-      const pts    = waypoints.value.length > 0 ? waypoints.value : vwp
+  if (isSelfLoop.value) {
+    const pts = waypoints.value.length > 0 ? waypoints.value : virtualWaypoints.value
+    if (pts) {
       const first  = pts[0]
       const last   = pts[pts.length - 1]
       const top    = scy - sh / 2
@@ -383,41 +389,13 @@ const edgeEndpoints = computed(() => {
           : { start: { x: first.x, y: bottom }, end: { x: last.x, y: bottom } }
       }
     }
-    const firstPt = waypoints.value[0]  ?? vwp[0]
-    const lastPt  = waypoints.value[waypoints.value.length - 1] ?? vwp[vwp.length - 1]
-    return {
-      start: bboxEdgePoint(scx, scy, sw, sh, firstPt.x, firstPt.y),
-      end:   bboxEdgePoint(tcx, tcy, tw, th, lastPt.x,  lastPt.y)
-    }
   }
 
-  const sLeft = scx - sw / 2, sRight = scx + sw / 2
-  const sTop  = scy - sh / 2, sBot   = scy + sh / 2
-  const tLeft = tcx - tw / 2, tRight = tcx + tw / 2
-  const tTop  = tcy - th / 2, tBot   = tcy + th / 2
-
-  const yOverlap = Math.min(sBot, tBot) - Math.max(sTop, tTop)
-  const xOverlap = Math.min(sRight, tRight) - Math.max(sLeft, tLeft)
-  const dx = tcx - scx
-  const dy = tcy - scy
-
-  if (yOverlap > 0 && Math.abs(dx) >= Math.abs(dy)) {
-    const y = (Math.max(sTop, tTop) + Math.min(sBot, tBot)) / 2
-    const sx = dx >= 0 ? sRight : sLeft
-    const ex = dx >= 0 ? tLeft  : tRight
-    return { start: { x: sx, y }, end: { x: ex, y } }
-  }
-
-  if (xOverlap > 0 && Math.abs(dy) > Math.abs(dx)) {
-    const x = (Math.max(sLeft, tLeft) + Math.min(sRight, tRight)) / 2
-    const sy = dy >= 0 ? sBot : sTop
-    const ey = dy >= 0 ? tTop : tBot
-    return { start: { x, y: sy }, end: { x, y: ey } }
-  }
-
-  return {
-    start: bboxEdgePoint(scx, scy, sw, sh, tcx, tcy),
-    end:   bboxEdgePoint(tcx, tcy, tw, th, scx, scy)
+  // Anchor not yet computed (e.g. mid-transition before SchemaGraph.vue's
+  // flowEdges recomputes) — fall back to box centres rather than nothing.
+  return resolvedAnchors.value ?? {
+    start: { x: scx, y: scy },
+    end:   { x: tcx, y: tcy }
   }
 })
 
