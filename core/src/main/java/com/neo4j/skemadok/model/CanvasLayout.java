@@ -17,6 +17,11 @@ import java.util.Map;
  *
  * <p>{@code zoom}, {@code panX}, {@code panY} restore the viewport so the user
  * returns to the same position they left.
+ *
+ * <p>{@code routeDirection} records the flow direction of the layered layout that
+ * produced {@code edgeWaypoints}. It is what lets the frontend keep treating those
+ * bends as an orthogonal route after a reload — placing relationship labels along
+ * the flow, and re-routing an edge when its node is dragged.
  */
 @JsonInclude(JsonInclude.Include.NON_DEFAULT)
 public class CanvasLayout {
@@ -34,6 +39,13 @@ public class CanvasLayout {
     /** Hierarchy display mode chosen by the user: "none", "edges", or "boxes". */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String hierarchyMode;
+
+    /**
+     * Flow direction of the layered layout that produced {@code edgeWaypoints}:
+     * "LR" or "TB". Null when the bends came from any other source.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String routeDirection;
 
     public CanvasLayout() {
     }
@@ -84,5 +96,13 @@ public class CanvasLayout {
 
     public void setHierarchyMode(String hierarchyMode) {
         this.hierarchyMode = hierarchyMode;
+    }
+
+    public String getRouteDirection() {
+        return routeDirection;
+    }
+
+    public void setRouteDirection(String routeDirection) {
+        this.routeDirection = routeDirection;
     }
 }

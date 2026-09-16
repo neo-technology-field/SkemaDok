@@ -1,22 +1,26 @@
 /**
- * Discrete connection-point assignment for canvas edges.
+ * Connection-point assignment for canvas edges.
  *
- * Each label/group box exposes exactly 3 fixed points per side, at
- * 25/50/75% along that side. An edge attaches to whichever side of a box
- * is nearest the other endpoint, then edges sharing a side are sorted by
- * the other endpoint's position projected onto that side's axis and
- * bundled into the 3 points in that order. Bundling in sorted order is
- * what prevents edges sharing a side from crossing each other, regardless
- * of how many land there — a 4th or 5th edge shares a point rather than
- * getting one of its own.
+ * An edge attaches to whichever side of a box faces its other endpoint. Edges
+ * sharing a side are sorted by the other endpoint's position projected onto
+ * that side's axis and then spread evenly along the side. Sorting before
+ * spreading is what keeps edges on a shared side from crossing each other; the
+ * even spread is what gives every edge its own attachment point rather than
+ * quantising them onto a fixed number of slots.
  *
- * Self-loops have no "other node" to pick a side against. They keep the
- * fixed right-side placement PolylineEdge has always used (a loop exits
- * through the top border and re-enters through the bottom, both near the
- * box's right edge — see loopWaypointsForSide('right', ...)) — so every
- * self-loop reserves the 75%-point on both the top and bottom sides.
- * Multiple self-loops on the same node share that reservation; stacking
- * them apart visually is handled separately (selfLoopIndex spacing).
+ * This is the fallback path. When ELK's layered algorithm has routed an edge,
+ * PolylineEdge derives the endpoint by projecting the adjacent waypoint onto
+ * the border instead, which reproduces ELK's own port position exactly. The
+ * spread here governs hand-placed nodes and the position-only layout
+ * algorithms.
+ *
+ * Self-loops have no "other node" to pick a side against. They keep the fixed
+ * placement PolylineEdge has always drawn — a loop exits through the top border
+ * and re-enters through the bottom, both a quarter of the box width in from the
+ * right edge. Each self-loop therefore reserves a band around that position on
+ * both the top and bottom sides, and other edges are spread below it. Multiple
+ * self-loops share the one reservation; stacking them apart is handled
+ * separately by selfLoopIndex.
  */
 
 /** Which side of a box (cx, cy, w, h) a ray toward (px, py) exits through. */
@@ -36,11 +40,18 @@ export function pickSide(cx, cy, w, h, px, py) {
     : (dy >= 0 ? 'bottom' : 'top')
 }
 
-/** Resolves a {side, point} anchor (point = 1|2|3) to an absolute {x, y} on a box's border. */
+/**
+ * Resolves a {side, frac} anchor to an absolute {x, y} on a box's border.
+ *
+ * `frac` runs 0..1 along the side, left-to-right on top/bottom and
+ * top-to-bottom on left/right. The `point` form (1|2|3 for 25/50/75%) is still
+ * accepted so an anchor produced by an older build resolves rather than
+ * collapsing to the box centre.
+ */
 export function resolveAnchor(geom, anchor) {
   const { cx, cy, w, h } = geom
   const halfW = w / 2, halfH = h / 2
-  const frac = anchor.point / 4 // 1 -> 0.25, 2 -> 0.5, 3 -> 0.75
+  const frac = anchor.frac ?? (anchor.point != null ? anchor.point / 4 : 0.5)
   switch (anchor.side) {
     case 'top':    return { x: cx - halfW + w * frac, y: cy - halfH }
     case 'bottom': return { x: cx - halfW + w * frac, y: cy + halfH }
@@ -50,37 +61,79 @@ export function resolveAnchor(geom, anchor) {
   }
 }
 
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max)
+}
+
+// Inset so a projected endpoint never lands exactly on a corner, where the
+// arrowhead would read as pointing at the adjacent side.
+const CORNER_INSET = 4
+
+/**
+ * Lands a point on the border of a box, perpendicular to the side it faces.
+ *
+ * This is what makes a routed edge meet a node flush: ELK's port sits on the
+ * axis-parallel first (or last) segment of the route, so projecting the
+ * adjacent bend point onto the facing border reproduces that port position
+ * exactly — without the port coordinate ever having to be returned or stored.
+ */
+export function projectOntoBorder(geom, point) {
+  const { cx, cy, w, h } = geom
+  const halfW = w / 2, halfH = h / 2
+  const insetY = [cy - halfH + CORNER_INSET, cy + halfH - CORNER_INSET]
+  const insetX = [cx - halfW + CORNER_INSET, cx + halfW - CORNER_INSET]
+  switch (pickSide(cx, cy, w, h, point.x, point.y)) {
+    case 'left':  return { x: cx - halfW, y: clamp(point.y, insetY[0], insetY[1]) }
+    case 'right': return { x: cx + halfW, y: clamp(point.y, insetY[0], insetY[1]) }
+    case 'top':   return { x: clamp(point.x, insetX[0], insetX[1]), y: cy - halfH }
+    default:      return { x: clamp(point.x, insetX[0], insetX[1]), y: cy + halfH }
+  }
+}
+
 function axisPos(geom, side) {
   return (side === 'top' || side === 'bottom') ? geom.cx : geom.cy
 }
 
-// Fixed self-loop placement: one point reserved on each of these two sides.
+function sideLength(geom, side) {
+  return (side === 'top' || side === 'bottom') ? geom.w : geom.h
+}
+
+// Fixed self-loop placement: PolylineEdge.loopWaypointsForSide attaches the
+// loop a quarter of the box width in from the right edge, i.e. frac 0.75.
 const SELF_LOOP_SIDES = ['top', 'bottom']
-const SELF_LOOP_POINT = 3
+const SELF_LOOP_FRAC  = 0.75
+const SELF_LOOP_BAND  = { lo: 0.62, hi: 0.88 }
+
+// Inset from the corners so an anchor never lands exactly on one.
+const BAND_NOMINAL = { lo: 0.04, hi: 0.96 }
+// Used only when the nominal band cannot keep anchors MIN_SEP_PX apart.
+const BAND_WIDEST  = { lo: 0.02, hi: 0.98 }
+const MIN_SEP_PX   = 14
 
 /**
- * Distributes a sorted-by-position list of attachments across the given
- * available points on one side, preserving order so edges never cross.
+ * The usable band on one side, as a nominal and a widest variant.
  *
- * With all 3 points free, the exact rules apply: 1 edge -> middle point,
- * 2 edges -> outer pair, 3 edges -> all three. Beyond 3 (or when a
- * self-loop has already reserved a point, leaving fewer than 3 available)
- * the list is bucketed into contiguous, roughly equal groups in sorted
- * order — the only requirement left at that point is that order-preserving
- * bundling minimises crossings, not that point counts stay balanced.
+ * A side carrying a self-loop reservation gives up everything from the
+ * reservation upwards, so its edges are spread across the lower part only.
  */
-function distribute(list, points) {
-  const n = list.length
-  const k = points.length
-  if (n === 0) return []
-  if (k === 3 && n <= 3) {
-    const slots = n === 1 ? [points[1]] : n === 2 ? [points[0], points[2]] : points
-    return list.map((attachment, i) => ({ attachment, point: slots[i] }))
-  }
-  return list.map((attachment, i) => ({
-    attachment,
-    point: points[Math.min(k - 1, Math.floor(i * k / n))]
-  }))
+function availableBand(hasSelfLoop) {
+  const hi = hasSelfLoop ? SELF_LOOP_BAND.lo - 0.04 : null
+  return hasSelfLoop
+    ? { nominal: { lo: BAND_NOMINAL.lo, hi }, widest: { lo: BAND_WIDEST.lo, hi } }
+    : { nominal: BAND_NOMINAL, widest: BAND_WIDEST }
+}
+
+/**
+ * Picks the nominal band, falling back to the widest one when the nominal
+ * cannot keep anchors MIN_SEP_PX apart.
+ *
+ * Beyond the widest band the spacing simply degrades. Crowding is not hidden by
+ * collapsing two edges onto one point: on a hand-placed node it is a legitimate
+ * signal that the node carries more edges than its side can show.
+ */
+function fitBand(bands, count, sideLen) {
+  const spacing = band => (band.hi - band.lo) * sideLen / (count + 1)
+  return spacing(bands.nominal) >= MIN_SEP_PX ? bands.nominal : bands.widest
 }
 
 /**
@@ -88,25 +141,20 @@ function distribute(list, points) {
  *
  * @param nodeGeom Map<nodeId, {cx, cy, w, h}>
  * @param edges Array<{ id, source, target, isSelfLoop }>
- * @returns Map<edgeId, { sourceAnchor: {side, point}, targetAnchor: {side, point} }>
+ * @returns Map<edgeId, { sourceAnchor: {side, frac}, targetAnchor: {side, frac} }>
  */
 export function computeAnchors(nodeGeom, edges) {
-  const reservedPerSide = new Map() // `${nodeId}|${side}` -> Set<point>
-  function reserve(nodeId, side, point) {
-    const key = `${nodeId}|${side}`
-    if (!reservedPerSide.has(key)) reservedPerSide.set(key, new Set())
-    reservedPerSide.get(key).add(point)
-  }
-
+  const selfLoopSides = new Set() // `${nodeId}|${side}`
   const result = new Map()
 
   for (const e of edges) {
     if (!e.isSelfLoop) continue
-    reserve(e.source, SELF_LOOP_SIDES[0], SELF_LOOP_POINT)
-    reserve(e.source, SELF_LOOP_SIDES[1], SELF_LOOP_POINT)
+    for (const side of SELF_LOOP_SIDES) {
+      selfLoopSides.add(`${e.source}|${side}`)
+    }
     result.set(e.id, {
-      sourceAnchor: { side: SELF_LOOP_SIDES[0], point: SELF_LOOP_POINT },
-      targetAnchor: { side: SELF_LOOP_SIDES[1], point: SELF_LOOP_POINT }
+      sourceAnchor: { side: SELF_LOOP_SIDES[0], frac: SELF_LOOP_FRAC },
+      targetAnchor: { side: SELF_LOOP_SIDES[1], frac: SELF_LOOP_FRAC }
     })
   }
 
@@ -127,17 +175,22 @@ export function computeAnchors(nodeGeom, edges) {
   }
 
   for (const [key, list] of bySide) {
-    const [nodeId, side] = key.split('|')
-    const reserved = reservedPerSide.get(key) ?? new Set()
-    const available = [1, 2, 3].filter(p => !reserved.has(p))
-    const points = available.length > 0 ? available : [1, 2, 3]
+    const separator = key.lastIndexOf('|')
+    const nodeId = key.slice(0, separator)
+    const side   = key.slice(separator + 1)
+    const geom   = nodeGeom.get(nodeId)
+    if (!geom) continue
+
+    const band = fitBand(availableBand(selfLoopSides.has(key)), list.length, sideLength(geom, side))
     list.sort((a, b) => a.otherPos - b.otherPos)
-    for (const { attachment, point } of distribute(list, points)) {
+
+    list.forEach((attachment, i) => {
+      const frac = band.lo + (band.hi - band.lo) * (i + 1) / (list.length + 1)
       const anchorKey = attachment.end === 'source' ? 'sourceAnchor' : 'targetAnchor'
       const existing = result.get(attachment.edgeId) ?? {}
-      existing[anchorKey] = { side, point }
+      existing[anchorKey] = { side, frac }
       result.set(attachment.edgeId, existing)
-    }
+    })
   }
 
   return result

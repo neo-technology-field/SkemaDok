@@ -66,7 +66,7 @@
           {{ algo.label }}
         </option>
       </select>
-      <div v-if="layoutAlgo === 'hierarchical'" class="direction-toggle">
+      <div v-if="layoutAlgo === 'layered'" class="direction-toggle">
         <button :class="{ active: layoutDirection === 'TB' }" title="Top → Down" @click="layoutDirection = 'TB'">↓</button>
         <button :class="{ active: layoutDirection === 'LR' }" title="Left → Right" @click="layoutDirection = 'LR'">→</button>
       </div>
@@ -99,9 +99,9 @@ import InheritanceEdge from './InheritanceEdge.vue'
 import GroupNode from './GroupNode.vue'
 import { useSchemaStore } from '../stores/schema.js'
 import ContextMenu from 'primevue/contextmenu'
-import { computeElkLayout }   from '../composables/useElkLayout.js'
-import { computeDagreLayout } from '../composables/useDagreLayout.js'
-import { computeAnchors }     from '../composables/useConnectionPoints.js'
+import { computeElkLayout } from '../composables/useElkLayout.js'
+import { computeAnchors }   from '../composables/useConnectionPoints.js'
+import { routeEdges }       from '../composables/useOrthogonalRouter.js'
 import { relDisplayName } from '../utils/format.js'
 
 const props = defineProps({
@@ -129,21 +129,28 @@ const hierarchyMode  = ref('none')
 const isLayingOut    = ref(false)
 
 const LAYOUT_ALGOS = [
-  { value: 'force',        label: 'Force'        },
-  { value: 'hierarchical', label: 'Hierarchical' },
-  { value: 'tree',         label: 'Tree'         },
-  { value: 'stress',       label: 'Stress'       },
+  { value: 'force',   label: 'Force'        },
+  { value: 'layered', label: 'Hierarchical' },
+  { value: 'tree',    label: 'Tree'         },
+  { value: 'stress',  label: 'Stress'       },
 ]
 const layoutAlgo      = ref('force')
-const layoutDirection = ref('TB')
+const layoutDirection = ref('LR')
 
 const contextMenuRef   = ref(null)
 const contextMenuItems = ref([])
+
+// Views loaded from disk keep their stored routes so hand-placed bends are not
+// thrown away. A view that has never been routed gets one pass once its nodes
+// have been measured. Declared before the watch below, which runs immediately.
+let _routedOnce = false
 
 watch(() => props.view.name, () => {
   savedPositions.value = Object.assign({}, props.view.layout?.nodes         ?? {})
   localWaypoints.value = Object.assign({}, props.view.layout?.edgeWaypoints ?? {})
   hierarchyMode.value  = props.view.layout?.hierarchyMode ?? 'none'
+  layoutDirection.value = props.view.layout?.routeDirection ?? 'LR'
+  _routedOnce = false
 }, { immediate: true })
 
 provide('showCounts', computed(() => props.showCounts))
@@ -183,7 +190,9 @@ function setHierarchyMode(mode) {
   hierarchyMode.value = mode
   ensureLayout()
   props.view.layout.hierarchyMode = mode
-  debouncedSave()
+  // Boxes mode replaces parent labels with containers, so every box the router
+  // has to avoid is different now.
+  requestRouting()
 }
 
 // Parent → [children] map for labels in this view
@@ -431,6 +440,10 @@ const flowEdges = computed(() => {
         )))
       : null
 
+    // Badge staggering counts only the edges the router actually pairs up,
+    // which excludes self-loops — they are placed around their own node.
+    const linked = group.filter(c => c.start !== c.end)
+
     group.forEach((c, idx) => {
       const isSelf = c.start === c.end
       let parallelOffset = (!isSelf && n > 1) ? (idx - (n - 1) / 2) * SPACING : 0
@@ -440,24 +453,25 @@ const flowEdges = computed(() => {
       if (parallelOffset !== 0 && c.start !== canonical) {
         parallelOffset = -parallelOffset
       }
-      // When ELK ORTHOGONAL routing has stored waypoints for this edge, pin the
-      // handles to right-source / left-target so Vue Flow's endpoint matches ELK's
-      // startPoint/endPoint and no diagonal segment appears at either end.
-      const elkRouteKey = `${c.relName}--${c.start}--${c.end}`
-      const hasElkRoute = !isSelf && !!localWaypoints.value[elkRouteKey]
+      // No sourceHandle/targetHandle: PolylineEdge computes its own endpoints
+      // from the node geometry and the edge's own bend points, so pinning them
+      // to a fixed side would only fight the route.
       edges.push({
         id:     `${c.relName}--${c.start}--${c.end}`,
         source: c.start,
         target: c.end,
         type:   'polylineEdge',
-        sourceHandle: hasElkRoute ? 'r' : undefined,
-        targetHandle: hasElkRoute ? 'l' : undefined,
         data:   {
           label: c.displayName, parallelOffset,
           selfLoopIndex:      isSelf ? idx : undefined,
           sharedSelfLoopLbw:  isSelf ? sharedSelfLoopLbw : undefined,
           displayProperties:    c.displayProperties,
           annotatedDisplayProps: c.annotatedDisplayProps,
+          // Position within the group of edges joining this pair of labels.
+          // PolylineEdge staggers the badges along the run so they do not
+          // land on top of each other (see labelPos).
+          siblingIndex: isSelf ? 0 : linked.indexOf(c),
+          siblingCount: isSelf ? 1 : linked.length,
         }
       })
     })
@@ -480,12 +494,11 @@ const flowEdges = computed(() => {
     }
   }
 
-  // Discrete connection-point assignment: each box side has 3 fixed points;
-  // edges attach to the side nearest their other endpoint and are bundled
-  // onto those points in an order that keeps edges sharing a side from
-  // crossing. Computed once here (full-graph visibility) and read by
-  // PolylineEdge/InheritanceEdge instead of each recomputing its own
-  // border intersection.
+  // Connection-point assignment: edges attach to the side nearest their other
+  // endpoint and are spread evenly along it in an order that keeps edges
+  // sharing a side from crossing. Computed once here because it needs
+  // full-graph visibility. A routed edge overrides this with its own bend
+  // points; this governs hand-placed nodes and the position-only algorithms.
   const nodeGeom = new Map()
   for (const node of flowNodes.value) {
     const w = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width  ?? 160
@@ -515,11 +528,16 @@ function debouncedSave() {
 }
 
 function onNodesChange(changes) {
+  let measured = false
   for (const change of changes) {
     if (change.type === 'dimensions' && change.dimensions) {
       nodeDimensions.value[change.id] = { width: change.dimensions.width, height: change.dimensions.height }
+      measured = true
     }
   }
+  // A held routing request (see requestRouting) is usually waiting on exactly
+  // this: the size of a box that was added a moment ago.
+  if (measured && _routeRequested) requestRouting()
 }
 
 // ---- GroupNode drag: children follow in real-time -----------------------
@@ -577,7 +595,7 @@ function onNodeDragStop({ node }) {
       }
     }
     groupDragSnapshot.value = null
-    debouncedSave()
+    requestRouting()
     return
   }
 
@@ -604,7 +622,8 @@ function onNodeDragStop({ node }) {
   if (node.dimensions) {
     nodeDimensions.value[node.id] = { width: node.dimensions.width, height: node.dimensions.height }
   }
-  debouncedSave()
+  // The node stays exactly where it was dropped. Only the edges are redrawn.
+  requestRouting()
 }
 
 // ---- External label addition -------------------------------------------
@@ -691,54 +710,215 @@ function findPlacement(labelName) {
   return { x: Math.round(maxRight + 300), y: Math.round(startY) }
 }
 
+/**
+ * Builds the ELK input from the RENDERED graph rather than from view.labels /
+ * view.relationshipTypes.
+ *
+ * This matters in Boxes mode, where flowEdges remaps relationship edges onto
+ * GroupNode ids: building from view.* there produces waypoint keys that no
+ * rendered edge ever looks up, so the routes silently vanish. Taking the
+ * rendered graph also brings inheritance edges into the layout, which keeps
+ * them routed the same way as everything else in Edges mode.
+ *
+ * A GroupNode and its children must not both be submitted. The group's
+ * position is DERIVED from its children's bounds, not stored, so ELK placing
+ * the two independently would just produce overlap that the next recompute
+ * undoes. Only top-level shapes go in — groups (at their derived size) and
+ * ungrouped labels — and a group that moves carries its children along (see
+ * applyLayoutPositions).
+ */
+function buildLayoutGraph() {
+  const groupIds = new Set(
+      flowNodes.value.filter(node => node.type === 'groupNode').map(node => node.id))
+  const grouped = new Set()
+  for (const groupId of groupIds) {
+    for (const childName of parentChildMap.value.get(groupId) ?? []) grouped.add(childName)
+  }
+
+  const topLevel  = flowNodes.value.filter(node => !grouped.has(node.id))
+  const nodeIds   = new Set(topLevel.map(node => node.id))
+  const positions = {}
+  const dimensions = {}
+  const unmeasured = []
+
+  for (const node of topLevel) {
+    positions[node.id] = { x: node.position.x, y: node.position.y }
+    const width  = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width
+    const height = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height
+    if (width && height) {
+      dimensions[node.id] = { width, height }
+    } else {
+      unmeasured.push(node.id)
+    }
+  }
+
+  const edges = flowEdges.value
+      .filter(edge => edge.source !== edge.target)
+      .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target))
+      .map(edge => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.data?.label }))
+
+  return { nodes: topLevel.map(node => ({ id: node.id })), edges, dimensions, positions, unmeasured, groupIds }
+}
+
+/**
+ * Commits ELK's positions. A GroupNode has no position of its own to write, so
+ * it is moved by translating its children — which is what its derived bounds
+ * follow.
+ */
+function applyLayoutPositions(newPositions, graph, onlyNodeId = null) {
+  for (const [id, pos] of Object.entries(newPositions)) {
+    if (onlyNodeId && id !== onlyNodeId) continue
+    const before = graph.positions[id]
+    if (graph.groupIds.has(id)) {
+      if (!before) continue
+      const dx = pos.x - before.x
+      const dy = pos.y - before.y
+      if (dx === 0 && dy === 0) continue
+      for (const childName of parentChildMap.value.get(id) ?? []) {
+        const current = savedPositions.value[childName]
+        if (!current) continue
+        const moved = { x: Math.round(current.x + dx), y: Math.round(current.y + dy) }
+        savedPositions.value[childName]    = moved
+        props.view.layout.nodes[childName] = moved
+      }
+    } else {
+      savedPositions.value[id]    = pos
+      props.view.layout.nodes[id] = pos
+    }
+  }
+}
+
 async function runAutoLayout() {
   if (isLayingOut.value || props.view.labels.length < 2) return
+
+  const graph = buildLayoutGraph()
+  if (graph.nodes.length < 2) return
+  // Port spacing is computed from the node height, so an unmeasured node does
+  // not merely land in the wrong place — it makes every edge on it attach in
+  // the wrong place. Better to do nothing and let the user click again once
+  // the DOM has settled.
+  if (graph.unmeasured.length > 0) {
+    console.warn('Auto-layout skipped: node dimensions not measured yet', graph.unmeasured)
+    return
+  }
+
   isLayingOut.value = true
   try {
-    const layoutNodes = props.view.labels.map(l => ({ id: l }))
-
-    const layoutEdges = []
-    for (const relName of props.view.relationshipTypes) {
-      const rel = store.relationshipTypes.find(r => r.name === relName)
-      if (!rel) continue
-      for (const conn of (rel.connections ?? [])) {
-        for (const startLabel of conn.startLabels) {
-          for (const endLabel of conn.endLabels) {
-            if (props.view.labels.includes(startLabel) && props.view.labels.includes(endLabel)) {
-              layoutEdges.push({ id: `${relName}--${startLabel}--${endLabel}`, source: startLabel, target: endLabel })
-            }
-          }
-        }
-      }
-    }
-
-    const { nodes: newPositions, edgeWaypoints: newEdgeWaypoints } =
-        layoutAlgo.value === 'hierarchical'
-            ? computeDagreLayout(layoutNodes, layoutEdges, nodeDimensions.value, layoutDirection.value)
-            : await computeElkLayout(layoutNodes, layoutEdges, nodeDimensions.value, layoutAlgo.value)
+    const { nodes: newPositions } = await computeElkLayout(
+        graph.nodes, graph.edges, graph.dimensions, layoutAlgo.value,
+        { direction: layoutDirection.value })
 
     ensureLayout()
-    for (const [id, pos] of Object.entries(newPositions)) {
-      savedPositions.value[id]       = pos
-      props.view.layout.nodes[id]    = pos
-    }
+    applyLayoutPositions(newPositions, graph)
 
-    // Clear all waypoints; self-loops revert to auto-computed virtual waypoints.
-    localWaypoints.value             = {}
-    props.view.layout.edgeWaypoints  = {}
+    // Self-loops revert to their auto-placed geometry; everything else is
+    // routed fresh over the new positions.
+    localWaypoints.value            = {}
+    props.view.layout.edgeWaypoints = {}
+    props.view.layout.routeDirection = layoutAlgo.value === 'layered' ? layoutDirection.value : null
 
-    // Apply ELK-routed edge paths (only present for layered algorithm with ORTHOGONAL routing).
-    for (const [edgeId, waypoints] of Object.entries(newEdgeWaypoints)) {
-      localWaypoints.value[edgeId]             = waypoints
-      props.view.layout.edgeWaypoints[edgeId]  = waypoints
-    }
+    await nextTick()
+    requestRouting()
+    _routedOnce = true
 
-    debouncedSave()
     await nextTick()
     fitViewWithLoops(0.15)
   } finally {
     isLayingOut.value = false
   }
+}
+
+/**
+ * Node rectangles exactly as rendered, which is what the router needs. A
+ * GroupNode carries its size in data because it is applied as a CSS style
+ * rather than measured.
+ */
+function renderedBoxes(skip = new Set()) {
+  const boxes = {}
+  for (const node of flowNodes.value) {
+    if (skip.has(node.id)) continue
+    const width  = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width
+    const height = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height
+    if (width && height) {
+      boxes[node.id] = { x: node.position.x, y: node.position.y, width, height }
+    }
+  }
+  return boxes
+}
+
+/**
+ * Re-routes every edge over the current node positions.
+ *
+ * Runs after any change that moves a box — a layout run, a drag, a label added
+ * or removed, a hierarchy-mode switch — so the drawing follows one set of rules
+ * regardless of how the boxes got where they are. The layout algorithms only
+ * place nodes; this is what makes the edges look the way they do.
+ *
+ * Self-loops are left alone: PolylineEdge places them around one side of their
+ * node and nothing here would improve on that.
+ *
+ * Returns false when it could not run because a box has not been measured yet.
+ */
+function routeAllEdges() {
+  const nodes = flowNodes.value
+  if (nodes.length === 0) return true
+
+  const boxes = renderedBoxes()
+  // A freshly added label has no measured size until Vue Flow's ResizeObserver
+  // fires. Routing against a partial set would drop every edge touching it, so
+  // wait for the measurement rather than write a half-empty result.
+  if (Object.keys(boxes).length < nodes.length) return false
+
+  const edges = flowEdges.value
+      .filter(edge => edge.source !== edge.target)
+      .map(edge => ({ id: edge.id, source: edge.source, target: edge.target }))
+
+  const routes = edges.length > 0 ? routeEdges(boxes, edges) : {}
+
+  ensureLayout()
+  const loops = {}
+  for (const edge of flowEdges.value) {
+    if (edge.source !== edge.target) continue
+    const stored = localWaypoints.value[edge.id]
+    if (stored) loops[edge.id] = stored
+  }
+
+  localWaypoints.value            = { ...loops, ...routes }
+  props.view.layout.edgeWaypoints = { ...loops, ...routes }
+  debouncedSave()
+  return true
+}
+
+// Routing is requested by everything that moves a box, but it can only run once
+// every box has a measured size. The request is therefore held until it can be
+// satisfied, and onNodesChange retries it as measurements arrive.
+let _routeRequested = false
+let _fitAfterRouting = false
+
+/**
+ * @param {boolean} [fit]  refit the viewport once routing succeeds. Used when
+ *   labels were added, since their ring placement usually lands off-screen.
+ */
+function requestRouting(fit = false) {
+  _routeRequested = true
+  _fitAfterRouting = _fitAfterRouting || fit
+  nextTick(() => {
+    if (!_routeRequested) return
+    if (!routeAllEdges()) return
+    _routeRequested = false
+    if (_fitAfterRouting) {
+      _fitAfterRouting = false
+      nextTick(() => fitViewWithLoops(0.12))
+    }
+  })
+}
+
+function routeOnceIfUnrouted() {
+  if (_routedOnce) return
+  const hasRoutes = flowEdges.value.some(edge =>
+      edge.source !== edge.target && localWaypoints.value[edge.id]?.length > 0)
+  _routedOnce = true
+  if (!hasRoutes) requestRouting()
 }
 
 // Called after a label has been added to props.view.labels by any path.
@@ -760,7 +940,9 @@ function afterLabelAdded(labelName) {
       props.view.relationshipTypes.push(rel.name)
     }
   }
-  debouncedSave()
+  // The new label and its edges are only in flowNodes/flowEdges after the next
+  // tick, and the router reads those.
+  requestRouting(true)
 }
 
 function addLabelToView(labelName) {
@@ -783,6 +965,7 @@ let _initFitDone = false
 function _attemptInitFit() {
   if (_initFitDone || !_paneReady || !_nodesReady) return
   _initFitDone = true
+  routeOnceIfUnrouted()
   fitViewWithLoops()
 }
 
@@ -851,17 +1034,19 @@ function fitViewWithLoops(padding = 0.05) {
   }
 
   for (const edge of flowEdges.value) {
-    if (edge.data?.selfLoopIndex == null) continue
     const stored = localWaypoints.value[edge.id]
+    // Any bend can sit outside the node bounds — an orthogonal channel run
+    // routinely does — so every stored waypoint has to be bounded, not just a
+    // self-loop's. PNG export captures a fixed-size frame from this viewport,
+    // so a bend left out here is a bend clipped out of the image.
     if (stored?.length) {
-      // User-positioned loop — waypoints are the actual path; use them directly.
       for (const wp of stored) {
         minX = Math.min(minX, wp.x)
         minY = Math.min(minY, wp.y)
         maxX = Math.max(maxX, wp.x)
         maxY = Math.max(maxY, wp.y)
       }
-    } else {
+    } else if (edge.data?.selfLoopIndex != null) {
       // Auto-placed on right side — compute synthetic bounds matching PolylineEdge geometry.
       const b = selfLoopBounds(edge.source, edge.data.selfLoopIndex, edge.data.label, edge.data.sharedSelfLoopLbw)
       if (!b) continue
@@ -966,11 +1151,79 @@ function connectedPeerGroups(labelName, viewLabels, allRelTypes, entityNames) {
   return groups
 }
 
-function addConnected(peerLabel) {
+// Rough size for a label that has not been rendered yet. Only used to keep
+// freshly placed boxes from landing on top of each other.
+const EST_NODE_W = 200
+const EST_NODE_H = 90
+const RING_GAP   = 80
+const GRID        = 20
+
+/**
+ * Places newly added peers on a ring around the node they were added from.
+ *
+ * The default placement walks a grid looking for free space, which for a hub
+ * and its peers puts everything in one row — the worst arrangement there is,
+ * because reaching a far peer then means tunnelling past a near one and the
+ * detour has to cross something. A ring lets every edge radiate outward
+ * instead, which routes without crossings.
+ *
+ * Positions are written before the labels are pushed into the view, so the
+ * fallback placement leaves them alone.
+ */
+function placeAroundAnchor(anchorId, peers) {
+  const anchor = flowNodes.value.find(node => node.id === anchorId)
+  if (!anchor) return false
+
+  const anchorW = anchor.data?.groupWidth  ?? nodeDimensions.value[anchorId]?.width  ?? EST_NODE_W
+  const anchorH = anchor.data?.groupHeight ?? nodeDimensions.value[anchorId]?.height ?? EST_NODE_H
+  const centreX = anchor.position.x + anchorW / 2
+  const centreY = anchor.position.y + anchorH / 2
+
+  const occupied = flowNodes.value.map(node => ({
+    x: node.position.x,
+    y: node.position.y,
+    w: node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width  ?? EST_NODE_W,
+    h: node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height ?? EST_NODE_H,
+  }))
+
+  const overlaps = (x, y) => occupied.some(o =>
+      x < o.x + o.w + RING_GAP / 2 && x + EST_NODE_W + RING_GAP / 2 > o.x &&
+      y < o.y + o.h + RING_GAP / 2 && y + EST_NODE_H + RING_GAP / 2 > o.y)
+
+  // Enough radius that the peers themselves do not collide around the ring.
+  const spread = Math.max(anchorW, anchorH) / 2
+      + (peers.length * (EST_NODE_W + RING_GAP)) / (2 * Math.PI)
+  const snap = v => Math.round(v / GRID) * GRID
+
+  ensureLayout()
+  peers.forEach((peer, index) => {
+    const base = (index / peers.length) * Math.PI * 2
+    let placed = null
+    for (const factor of [1, 1.35, 1.7, 2.1]) {
+      for (const skew of [0, 0.5, -0.5]) {
+        const angle = base + (skew / peers.length) * Math.PI * 2
+        const radius = spread * factor
+        const x = snap(centreX + Math.cos(angle) * radius - EST_NODE_W / 2)
+        const y = snap(centreY + Math.sin(angle) * radius - EST_NODE_H / 2)
+        if (!overlaps(x, y)) { placed = { x, y }; break }
+      }
+      if (placed) break
+    }
+    if (!placed) return
+    savedPositions.value[peer]    = placed
+    props.view.layout.nodes[peer] = placed
+    occupied.push({ x: placed.x, y: placed.y, w: EST_NODE_W, h: EST_NODE_H })
+  })
+  return true
+}
+
+function addConnected(peerLabel, anchorId) {
+  placeAroundAnchor(anchorId, [peerLabel])
   addLabelToView(peerLabel)
 }
 
-function addAllConnected(peers) {
+function addAllConnected(peers, anchorId) {
+  placeAroundAnchor(anchorId, peers.filter(p => !props.view.labels.includes(p)))
   peers.forEach(addLabelToView)
 }
 
@@ -989,12 +1242,12 @@ function onNodeContextMenu({ node, event }) {
           items: [
             {
               label: `Add all (${peers.length} label${peers.length === 1 ? '' : 's'})`,
-              command: () => addAllConnected(peers)
+              command: () => addAllConnected(peers, labelName)
             },
             { separator: true },
             ...peers.map(peer => ({
               label: peer,
-              command: () => addConnected(peer)
+              command: () => addConnected(peer, labelName)
             }))
           ]
         }))
@@ -1009,7 +1262,7 @@ function onNodeContextMenu({ node, event }) {
         if (idx !== -1) {
           props.view.labels.splice(idx, 1)
           emit('select', null)
-          debouncedSave()
+          requestRouting()
         }
       }
     },

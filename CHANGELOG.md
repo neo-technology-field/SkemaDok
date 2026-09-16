@@ -20,3 +20,7 @@
 
 - added SSO token / bearer-token authentication for the collector
 - fixed / improved several UI issues
+
+## [0.7.0] — unreleased
+
+- UI: improved lay-outing

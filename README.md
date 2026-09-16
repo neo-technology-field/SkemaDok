@@ -131,6 +131,15 @@ Arrange labels on a canvas to create named, focused diagrams of the schema. Drag
 relationship edges between visible labels appear automatically. Annotate nodes in the side panel. Add a free-form
 description to the view.
 
+Edges are routed for you. They run at right angles, go around boxes rather than through them, and each one gets its own
+attachment point, so edges between the same two boxes sit side by side instead of on top of each other. Routing re-runs
+whenever a box moves, so moving a box by hand is the expected way to work: the box stays exactly where you drop it and
+the edges re-flow around it. The layout algorithms in the canvas toolbar only place boxes — they are a starting point
+for arranging a view, not the final arrangement.
+
+Right-click a node and use **Add Connected…** to pull in its neighbours by relationship type. They are placed around
+the node they came from, which for a hub and its neighbours comes up without crossing edges.
+
 ![Views canvas](docs/View.png)
 
 #### Tags

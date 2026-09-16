@@ -27,9 +27,9 @@
       class="edge-hitarea"
     />
 
-    <!-- Visible polyline — shortened slightly so the arrowhead sits cleanly at the tip -->
+    <!-- Visible polyline — lands flush on the node border -->
     <polyline
-      :points="svgPointsShortened"
+      :points="svgPoints"
       fill="none"
       stroke-width="1.5"
       :style="{ stroke: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
@@ -60,7 +60,7 @@
 
     <!--
       Edge label: rendered before midpoint handles so handles sit on top in SVG z-order.
-      Group centred on the mid-segment midpoint, rotated to follow the exact
+      Group centred on the label segment midpoint, rotated to follow the exact
       segment angle (clamped to avoid upside-down text). The opaque background rect
       "interrupts" the visible line. When displayProperties is non-empty the rect grows
       downward with a divider and one row per property.
@@ -135,7 +135,8 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
 import { useVueFlow } from '@vue-flow/core'
-import { resolveAnchor } from '../composables/useConnectionPoints.js'
+import { resolveAnchor, projectOntoBorder } from '../composables/useConnectionPoints.js'
+import { chooseLabelSegment, labelAnchor } from '../composables/useEdgeLabel.js'
 
 const props = defineProps({
   id:       { type: String,  required: true },
@@ -184,11 +185,12 @@ const nodeGeometry = computed(() => {
 })
 
 // Resolved connection-point anchors (see useConnectionPoints.js) — the
-// actual per-side attachment points, which can legitimately differ in
-// count between a pair's two ends (e.g. a crowded side collapsing 2 edges
-// onto 1 point while the other, uncontested side keeps them on 2). The
-// parallel-offset waypoints below are computed relative to THIS specific
-// line rather than the box-centre line, so that asymmetry still fans out
+// per-side attachment points computed with full-graph visibility. Used when
+// the edge has no route of its own; a routed edge derives its endpoints from
+// its own waypoints instead (see projectedEndpoints).
+//
+// The parallel-offset waypoints below are computed relative to THIS specific
+// line rather than the box-centre line, so an asymmetric pair still fans out
 // cleanly instead of crossing.
 const resolvedAnchors = computed(() => {
   const geo = nodeGeometry.value
@@ -198,6 +200,19 @@ const resolvedAnchors = computed(() => {
   return {
     start: resolveAnchor({ cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh }, sourceAnchor),
     end:   resolveAnchor({ cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th }, targetAnchor)
+  }
+})
+
+// Endpoints derived from the edge's own bend points. Takes precedence over the
+// shared anchor assignment for any non-self-loop that has waypoints, whether
+// they came from ELK or from the user dragging a bend.
+const projectedEndpoints = computed(() => {
+  const geo = nodeGeometry.value
+  const pts = waypoints.value
+  if (!geo || isSelfLoop.value || pts.length === 0) return null
+  return {
+    start: projectOntoBorder({ cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh }, pts[0]),
+    end:   projectOntoBorder({ cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th }, pts[pts.length - 1])
   }
 })
 
@@ -337,10 +352,11 @@ const virtualWaypoints = computed(() => {
  * before — this already matches the fixed right-side placement the
  * discrete connection-point scheme reserves for self-loops).
  *
- * Every other edge terminates on the discrete {side, point} anchor
- * SchemaGraph.vue computed for it (see useConnectionPoints.js) regardless
- * of routing — waypoints only bend the line between those two fixed
- * points, they never move the attachment itself.
+ * Every other edge lands perpendicular on the border: an edge with bend
+ * points projects its adjacent bend onto the facing side, which recovers the
+ * port position an ELK route was drawn for. An edge with no bends falls back
+ * to the shared anchor assignment SchemaGraph.vue computed for it (see
+ * useConnectionPoints.js).
  */
 const edgeEndpoints = computed(() => {
   const geo = nodeGeometry.value
@@ -393,7 +409,7 @@ const edgeEndpoints = computed(() => {
 
   // Anchor not yet computed (e.g. mid-transition before SchemaGraph.vue's
   // flowEdges recomputes) — fall back to box centres rather than nothing.
-  return resolvedAnchors.value ?? {
+  return projectedEndpoints.value ?? resolvedAnchors.value ?? {
     start: { x: scx, y: scy },
     end:   { x: tcx, y: tcy }
   }
@@ -410,33 +426,11 @@ const svgPoints = computed(() =>
   allPoints.value.map(p => `${p.x},${p.y}`).join(' ')
 )
 
-// Points with the final segment shortened by 9 px so neither the line nor the
-// arrowhead tip lands inside the target node's HTML element (which Vue Flow
-// renders above the SVG layer). Both the visible line and the arrowhead tip
-// use this same endpoint so there is no gap between line-end and arrowhead.
-const trimmedPoints = computed(() => {
-  const pts = allPoints.value
-  if (pts.length < 2) return pts
-  const last = pts[pts.length - 1]
-  const prev = pts[pts.length - 2]
-  const dx = last.x - prev.x
-  const dy = last.y - prev.y
-  const len = Math.sqrt(dx * dx + dy * dy)
-  if (len <= 12) return pts
-  return [...pts.slice(0, -1), {
-    x: last.x - dx * 2 / len,
-    y: last.y - dy * 2 / len
-  }]
-})
-
-const svgPointsShortened = computed(() =>
-  trimmedPoints.value.map(p => `${p.x},${p.y}`).join(' ')
-)
-
-// Arrowhead polygon — tip matches the trimmed line endpoint so the arrowhead
-// is always in SVG space and never occluded by the target node.
+// Arrowhead polygon. The tip sits exactly on the target border and the body
+// extends backwards from it, so the whole arrowhead is outside the node's HTML
+// element (which Vue Flow renders above the SVG layer) with no trim needed.
 const arrowPolygon = computed(() => {
-  const pts = trimmedPoints.value
+  const pts = allPoints.value
   if (pts.length < 2) return null
   const tip  = pts[pts.length - 1]
   const prev = pts[pts.length - 2]
@@ -457,16 +451,6 @@ const arrowPolygon = computed(() => {
   return `${tip.x},${tip.y} ${lx},${ly} ${rx},${ry}`
 })
 
-// Label midpoint of the middle segment
-const labelPos = computed(() => {
-  const pts = allPoints.value
-  if (pts.length < 2) return { x: 0, y: 0 }
-  const mid = Math.floor((pts.length - 1) / 2)
-  const a = pts[mid]
-  const b = pts[mid + 1]
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-})
-
 const labelBgWidth = computed(() => {
   const nameWidth = (props.data?.label?.length ?? 4) * 7.5 + 12
   const propWidth = annotatedDisplayProps.value.length > 0
@@ -480,14 +464,21 @@ const labelBgHeight = computed(() => {
   return n > 0 ? 18 + n * 16 + 4 : 18
 })
 
+// Badge placement lives in useEdgeLabel.js so its rules can be unit-tested.
+const labelSegment = computed(() =>
+  chooseLabelSegment(allPoints.value, labelBgWidth.value, isSelfLoop.value))
+
+const labelPos = computed(() => labelAnchor(
+  labelSegment.value,
+  props.data?.siblingIndex ?? 0,
+  props.data?.siblingCount ?? 1,
+  labelBgWidth.value))
+
 // Exact segment angle clamped to (-90°, 90°] — text never appears upside-down
 const labelAngle = computed(() => {
-  const pts = allPoints.value
-  if (pts.length < 2) return 0
-  const mid = Math.floor((pts.length - 1) / 2)
-  const dx = pts[mid + 1].x - pts[mid].x
-  const dy = pts[mid + 1].y - pts[mid].y
-  let angle = Math.atan2(dy, dx) * 180 / Math.PI
+  const seg = labelSegment.value
+  if (!seg) return 0
+  let angle = Math.atan2(seg.b.y - seg.a.y, seg.b.x - seg.a.x) * 180 / Math.PI
   if (angle > 90)  angle -= 180
   if (angle < -90) angle += 180
   return angle

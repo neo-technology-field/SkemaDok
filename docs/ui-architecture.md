@@ -16,12 +16,15 @@
     - 6.3 Self-Loop Layout
     - 6.4 Hierarchy Modes
     - 6.5 Layout Persistence
-    - 6.6 LabelNode Size Calculation
-    - 6.7 Centre-Snap on Drag
-    - 6.8 GroupNode Size Calculation
-    - 6.9 Parallel Edge Offset
-    - 6.10 Edge Waypoints
-    - 6.11 Auto-Layout (ELK)
+    - 6.6 Vue Flow Store Access and Custom Fit-View
+    - 6.7 LabelNode Size Calculation
+    - 6.8 Centre-Snap on Drag
+    - 6.9 GroupNode Size Calculation
+    - 6.10 Parallel Edge Offset
+    - 6.11 Edge Waypoints
+    - 6.12 Placement (ELK)
+    - 6.13 Edge Routing
+    - 6.14 Connection Points
 7. [Node Components](#7-node-components)
 8. [Edge Components](#8-edge-components)
     - 8.1 PolylineEdge — Rendering Pipeline
@@ -38,19 +41,21 @@ Frontend source lives under `app/src/main/frontend/`.
 
 | Package                | Version | Role                                                  |
 |------------------------|---------|-------------------------------------------------------|
-| `vue`                  | 3.4     | UI framework                                          |
-| `vue-router`           | 4.3     | Client-side routing                                   |
-| `pinia`                | 2.2     | State management                                      |
+| `vue`                  | 3.5     | UI framework                                          |
+| `vue-router`           | 5.0     | Client-side routing                                   |
+| `pinia`                | 3.0     | State management                                      |
 | `@vue-flow/core`       | 1.48    | Graph canvas (nodes, edges, pan/zoom)                 |
 | `@vue-flow/background` | 1.3     | Dot/grid background on canvas                         |
 | `@vue-flow/controls`   | 1.1     | Zoom in/out/fit controls                              |
 | `primevue`             | 4.5     | UI component library (inputs, tables, listboxes)      |
-| `@primevue/themes`     | 4.5     | PrimeVue theming (Lara base + Neo4j override)         |
+| `@primeuix/themes`     | 2.0     | PrimeVue theming (Lara base + Neo4j override)         |
 | `primeicons`           | 7.0     | Icon set                                              |
-| `html-to-image`        | —       | Off-screen canvas capture to PNG data URL             |
-| `elkjs`                | —       | Eclipse Layout Kernel (pure-JS port); ELK auto-layout |
-| `vite`                 | —       | Build tool and dev server                             |
-| `@vitejs/plugin-vue`   | —       | Vue SFC transform                                     |
+| `html-to-image`        | 1.11    | Off-screen canvas capture to PNG data URL             |
+| `elkjs`                | 0.11    | Eclipse Layout Kernel (pure-JS port); all auto-layout |
+| `vite`                 | 8.0     | Build tool and dev server                             |
+| `@vitejs/plugin-vue`   | 6.0     | Vue SFC transform                                     |
+
+`npm test` runs the pure-function unit tests under `test/` with `node --test`; there is no browser test runner.
 
 The dev server runs on `:5173` and proxies `/api` to the Spring server on `:8282`. In 'production' the built SPA is
 served directly by Spring from `app/src/main/resources/static/`. See [architecture.md](architecture.md) for the backend
@@ -246,6 +251,14 @@ array of label IDs via a `watch(getSelectedNodes, …)`. When `selectedLabelName
 Labels can be dragged from the picker onto the canvas. Toggling a label automatically adds/removes relationship types
 where both endpoints are present in the view (`autoSelectRels` / `autoDeselectRels`).
 
+**Right-click a node → Add Connected…** groups the addable peers by relationship type, with an *Add all* entry per
+type. Peers added this way are placed on a ring around the node they came from (`placeAroundAnchor` in
+`SchemaGraph.vue`), not by the collision-probing `findPlacement` used for a drag from the picker. The probe walks a
+grid looking for free space, which for a hub and its peers puts everything in one row — the worst arrangement there is,
+because reaching a far peer then means tunnelling past a near one and the detour has to cross something. A ring lets
+every edge radiate outward, which routes without crossings. Ring slots that would overlap an existing box are pushed
+out to a wider radius, and the viewport refits once the new boxes have been measured and routed.
+
 ---
 
 ### 5.3 GenerateView (`/generate`)
@@ -371,8 +384,8 @@ node. This value is passed through `edge.data` to every co-located loop so that:
 - The stacking increment is constant regardless of individual label lengths, giving equal spacing between loops.
 
 The user can drag a loop to any side by grabbing its reltype badge. When a loop is dragged, it keeps its assigned slot
-index (`selfLoopIndex`) on the new side, so multiple loops dragged to the same side stack consistently. The
-**Reset all loops on this node** context-menu item clears stored waypoints for all self-loops on the right-clicked
+index (`selfLoopIndex`) on the new side, so multiple loops dragged to the same side stack consistently. The **Reset all
+loops on this node** context-menu item clears stored waypoints for all self-loops on the right-clicked
 node, reverting them to auto-placement on the right.
 
 See §8.2 (Self-Loop Rendering) for how `PolylineEdge` turns the index into actual waypoints.
@@ -422,9 +435,14 @@ Node positions, edge waypoints, zoom, pan, and hierarchy mode are all stored in 
     "zoom": 0.85,
     "panX": 120,
     "panY": 60,
-    "hierarchyMode": "boxes"
+    "hierarchyMode": "boxes",
+    "routeDirection": "LR"
 }
 ```
+
+`routeDirection` (`"LR"` | `"TB"` | absent) records the flow direction of the last layered placement, so reopening a
+view restores the direction toggle. It has no bearing on routing: every edge is routed by §6.13 regardless of how its
+boxes were placed.
 
 `{x, y}` is the **top-left corner** of the node box in Vue Flow's coordinate system. Node dimensions are not persisted —
 they are measured from the rendered DOM after mount via `ResizeObserver`. Derived values (centre, bounds) are computed
@@ -440,12 +458,13 @@ On mount the component reads `view.layout` and restores all positions. After dra
 
 ### 6.6 Vue Flow Store Access and Custom Fit-View
 
-**Store access via template ref** — `useVueFlow()` called in a *parent* component
-(i.e. `SchemaGraph`, which renders `<VueFlow>` as a child) injects from a separate,
+**Store access via template ref** — `useVueFlow()` called in a *parent* component (i.e. `SchemaGraph`, which renders
+`<VueFlow>` as a child) injects from a separate,
 empty store rather than the child's store. `SchemaGraph` therefore accesses the Vue
 Flow API via a template ref:
 
 ```html
+
 <VueFlow ref="vfRef" ...>
 ```
 
@@ -457,9 +476,11 @@ directly as an array, not as a `ComputedRef` — no `.value` suffix.
 `fitView()` call. It computes a content bounding box that includes both node
 rectangles and self-loop path extents:
 
+- For any edge with stored waypoints — an orthogonal channel run routinely sits outside the node bounds — reads those
+  coordinates directly. PNG export captures a fixed-size frame from this viewport, so a bend left out of the bounds is
+  a bend clipped out of the image.
 - For auto-placed (right-side) loops with no stored waypoints: calls `selfLoopBounds()`
   which mirrors the `loopWaypointsForSide` geometry.
-- For user-dragged loops with stored waypoints: reads the waypoint coordinates directly.
 
 The bounding box is then used to compute a zoom level and viewport origin, which are
 applied via `vfRef.value.setViewport({ x, y, zoom })`.
@@ -576,7 +597,12 @@ groupHeight = max(maxY - minY + PAD_T + PAD_B,   80px) + topOffset
 
 ### 6.10 Parallel Edge Offset
 
-When multiple relationship types connect the same pair of labels, edges are fanned out perpendicularly:
+Superseded by the router (§6.13), which gives every edge between a pair of boxes its own lane in their shared corridor.
+`virtualWaypoints` returns `null` whenever an edge has waypoints, so in practice the fan below only appears in the brief
+window before a view's first routing pass, or if a user deletes an edge's bends.
+
+When multiple relationship types connect the same pair of labels and no route exists, edges are fanned out
+perpendicularly:
 
 ```
   Person ─────────────────────────────── Department
@@ -587,8 +613,9 @@ When multiple relationship types connect the same pair of labels, edges are fann
           REPORTS_TO (offset -50px)
 ```
 
-The offset is applied perpendicular to the source→target direction. For edges without manual waypoints, two **virtual
-waypoints** are auto-generated at 1/3 and 2/3 along the centre-to-centre axis:
+The offset is applied perpendicular to the line between the two resolved anchor points (§6.14) — not between the box
+centres. Measuring from the anchors keeps an asymmetric pair fanning out cleanly instead of crossing. For edges without
+manual waypoints, two **virtual waypoints** are auto-generated at 1/3 and 2/3 along that axis:
 
 ```
 direction vector:  d = (Tx-Sx, Ty-Sy),  |d|
@@ -611,8 +638,13 @@ Edge IDs encode the parallel pair: `${relName}--${startLabel}--${endLabel}`
 - **Hover a segment midpoint handle** — drag to insert a new waypoint
 
 All coordinates are converted from screen pixels to flow coordinates using Vue Flow's `screenToFlowCoordinate()`.
-Waypoints are stored in `localWaypoints` (a `Map` keyed by edge ID) in `SchemaGraph.vue`, not in the edge `data`object —
-this avoids triggering Vue Flow's edge re-initialisation on every drag tick.
+Waypoints are stored in `localWaypoints` — a `ref` holding a plain object keyed by edge ID — in `SchemaGraph.vue`, not
+in the edge `data` object; this avoids triggering Vue Flow's edge re-initialisation on every drag tick. It is provided
+to both edge components by injection.
+
+Waypoints written by the router carry more than bends: their first and last entries also encode the attachment points
+the route was computed for (§6.13). `PolylineEdge` recovers those by projecting the adjacent waypoint onto the node
+border (§8.1 Stage 4), which is why no attachment coordinate needs to be stored separately.
 
 On drag-stop (600 ms debounce), `localWaypoints` is written into `view.layout.edgeWaypoints`.
 
@@ -663,59 +695,198 @@ Midpoint handles appear on hover; existing waypoint knobs are hidden by default 
 }
 ```
 
-### 6.12 Auto-Layout (ELK)
+### 6.12 Placement (ELK)
 
-`SchemaGraph.vue` has a one-shot **Auto-layout** button in the Vue Flow Controls widget. It runs ELK over all nodes in
-the current view and writes computed positions back into `savedPositions` / `view.layout.nodes`.
+The algorithm select next to the **Auto-layout** button chooses how boxes are *placed*. It does not affect how edges are
+drawn — that is §6.13, and it runs the same way whatever put the boxes where they are. The algorithms are a starting
+point; the user is expected to rearrange boxes by hand afterwards to cluster a domain or pull edges apart, and nothing
+moves a box back.
 
-The ELK wrapper lives in `composables/useElkLayout.js`:
-
-```js
-computeElkLayout(nodes, edges, dimensions, algorithm = 'force')
-  → Promise < {[nodeId]: {x: number, y: number}} >
-```
-
-The ELK instance (`new ELK()`) is module-level — created once at import time and reused.
-
-**Available algorithms:**
-
-| ID        | ELK algorithm              | Best for                                |
-|-----------|----------------------------|-----------------------------------------|
-| `force`   | `force` (300 iterations)   | Cyclic graphs; balanced, organic layout |
-| `layered` | `layered`, direction RIGHT | DAGs and heavily hierarchical schemas   |
-| `stress`  | `stress`                   | Small graphs where edge lengths matter  |
-| `tree`    | `mrtree` DFS               | Pure tree structures                    |
-
-**Edge routing for Layered algorithm:** The `layered` algorithm uses `elk.edgeRouting: ORTHOGONAL` with
-crossing-minimisation (`LAYER_SWEEP`) and `BRANDES_KOEPF` node placement. ELK returns bend points per edge; these are
-stored as explicit waypoints so `PolylineEdge` draws them as right-angle polylines.
-
-**Edge ID alignment:** ELK layout edges use the same `--` separator as Vue Flow edge IDs (
-`${relName}--${startLabel}--${endLabel}`). This ensures the bend points returned by ELK map directly to the waypoint
-keys that `PolylineEdge` looks up.
-
-**Handle pinning for orthogonal routes:** When an edge has ELK-routed waypoints, its Vue Flow edge object is given
-`sourceHandle: 'r'` and `targetHandle: 'l'` so the edge endpoints align with ELK's routing assumption (edges exit the
-right side of source, enter the left side of target).
-
-**Other algorithms** (`force`, `stress`, `tree`) use `elk.edgeRouting: NONE` — ELK computes only node positions and
-`PolylineEdge` draws straight lines.
-
-**Self-loops** are stripped before ELK submission and handled entirely by `PolylineEdge`'s self-loop logic.
-
-**Waypoints after layout:** All waypoints are cleared on layout run, then ELK-routed bend points are written back for
-edges the Layered algorithm routed:
+The wrapper lives in `composables/useElkLayout.js`:
 
 ```js
-localWaypoints.value = {}
-props.view.layout.edgeWaypoints = {}
-for (const [edgeId, waypoints] of Object.entries(newEdgeWaypoints)) {
-    localWaypoints.value[edgeId] = waypoints
-    props.view.layout.edgeWaypoints[edgeId] = waypoints
-}
+computeElkLayout(nodes, edges, dimensions, algorithm = 'force', options = {})
+  → Promise<{ nodes: {[nodeId]: {x, y}} }>
 ```
 
-`fitView` is called after the next Vue tick so the viewport snaps to show all repositioned nodes.
+`options.direction` is `'LR'` or `'TB'` (layered only). The ELK instance (`new ELK()`) is module-level.
+
+| ID        | ELK algorithm           | Best for                                  |
+|-----------|-------------------------|-------------------------------------------|
+| `force`   | `force`, 200 iterations | Cyclic graphs; balanced, organic spread   |
+| `layered` | `layered`               | Flow-shaped schemas; clear left-to-right  |
+| `stress`  | `stress`                | Small graphs where edge lengths matter    |
+| `tree`    | `mrtree` DFS            | Pure tree structures                      |
+
+**Spacing has to hold the relationship badges.** A badge sits along the run between two boxes and is as long along that
+run as it is wide, so the default 80 px left a ten-character relationship type nowhere to go and it overflowed into the
+boxes — most visibly on tree layouts, where a parent and child are one gap apart. `nodeSpacingFor` therefore derives
+`elk.spacing.nodeNode` as `max(80, widestBadge + 60)` for the three position-only algorithms, and `layerGapFor` does
+the same for the layered layer gap.
+
+The layered configuration asks for `elk.edgeRouting: ORTHOGONAL` and declares one port per edge even though its routes
+are discarded. Both settings change how much room ELK leaves between layers and between nodes, which is what makes the
+arrangement pleasant to route through afterwards. The layer gap is `max(160, widestBadge + 60)`, mirroring
+`PolylineEdge`'s `labelBgWidth`.
+
+Other notable options: `NETWORK_SIMPLEX` layering, `GREEDY` cycle breaking, `LAYER_SWEEP` crossing minimisation,
+`BRANDES_KOEPF` node placement with `BALANCED` alignment, `spacing.edgeEdge` 24 (ELK's default 10 is thinner than a
+badge), `separateConnectedComponents` true.
+
+`buildLayoutGraph()` derives ELK's input from `flowNodes` / `flowEdges` — the *rendered* graph — not from
+`view.labels` / `view.relationshipTypes`. Three things follow:
+
+- In Boxes mode `flowEdges` remaps relationship edges onto GroupNode ids. Building from `view.*` produced waypoint keys
+  no rendered edge ever looked up, so routes silently vanished.
+- Inheritance edges are included, so Edges mode places and routes them like everything else.
+- A GroupNode and its children are never both submitted. A group's position is *derived* from its children's bounds
+  (§6.9), so placing the two independently would only produce overlap the next recompute undoes. Only top-level shapes
+  go in, and `applyLayoutPositions()` moves a group by translating its children. There is deliberately no nested
+  `children` and no `elk.hierarchyHandling`. Because children are not placed, a group keeps whatever internal
+  arrangement it had; the box just grows to enclose them.
+
+`runAutoLayout` bails with a console warning if any node in the set has no measured size — see §6.13 on why routing
+cannot proceed without measurements either.
+
+Self-loops are stripped before submission and placed entirely by `PolylineEdge` (§8.2).
+
+---
+
+### 6.13 Edge Routing
+
+`composables/useOrthogonalRouter.js` routes every edge, over whatever positions the canvas currently holds:
+
+```js
+routeEdges(boxes, edges, overrides = {})
+  → { [edgeId]: Array<{x, y}> }      // bend points; endpoints excluded
+```
+
+It is a pure function over rectangles, unit-tested in `test/orthogonalRouter.test.js` (`npm test`). Self-loops and
+edges with an unknown endpoint are skipped.
+
+Two phases, which is how the established orthogonal routers are built:
+
+**Phase A — topology.** A* over an orthogonal visibility graph. Grid lines sit on each inflated box's boundary and
+centre, on every allocated attachment point, down the middle of every wide gap, and on one corridor outside all the
+content so a route can always escape around everything. That keeps the grid at O(nodes) lines per axis rather than one
+line per edge, which is what makes a 137-edge view affordable — such a view routes in single-digit milliseconds.
+Blocked-segment flags depend only on the boxes, so they are computed once and read by every search. Edges are routed in
+id order so the drawing is reproducible.
+
+Cost is path length, `bendCost` per corner, `earlyTurnBias` per pixel of *lateness* of each corner, and `reuseCost` for
+a segment an earlier route already took.
+
+`earlyTurnBias` is what keeps a route stable while a box is dragged, and it is worth understanding because the obvious
+formulations do not work. A one-bend route between two boxes can put its corner at either corner of their bounding box:
+next to the source, or next to the target. Both cost exactly the same — one bend, identical Manhattan length — so the
+winner was decided by heap order, and a single grid change under a drag flipped it, snapping the route across the whole
+corridor and taking its badge with it. Biasing toward the middle of the gap does not settle it, because the two
+candidates are equidistant from the middle by construction. Neither does measuring lateness along the axis of the new
+direction, for the same symmetry reason. Lateness is therefore measured on the **source stub's own axis**, where the two
+are not symmetric: turning beside the source scores zero, turning beside the target scores the whole gap. The result is
+that every route leaving a side turns at that side's stub line, which also means two different pairs meeting one box
+turn at the same level rather than at unrelated ones.
+
+**Ports.** Before anything is routed, `allocatePorts` hands every edge on a box side its own attachment coordinate, at
+a uniform `laneGap` pitch centred on the side. Pairs are ordered by where the other box lies along the side's axis (the
+rule §6.14 uses, because that ordering is what stops edges sharing a side from crossing) and each pair gets a contiguous
+run of slots, one per member. Without this each pair centred its lanes on the middle of the side, so two different pairs
+meeting the same side attached at the same point and left the box on top of each other. Crowding shrinks the pitch
+rather than pushing points past the corners. The allocated coordinates are added to the grid, since a search starts on
+one.
+
+**Phase B — lanes.** Edges between the same pair of boxes share one corridor and differ only by lane. This is not an
+optimisation: routing them independently let an antiparallel pair turn at opposite ends of the gap, drawing an X that no
+lane assignment could undo. So one *lead* path is searched per node pair, and its siblings are copies offset sideways by
+`laneGap`, which lands them on the slots allocated above.
+
+The offset is always computed in the lead path's orientation and the result reversed afterwards for an edge that runs
+the other way. Measuring from each edge's own direction of travel puts an edge and its reverse partner on the same
+geometric side, and they cross; offsetting in one orientation makes them properly nested parallel curves, which cannot.
+
+`clampToBorder` keeps the offset endpoints on their own border and re-corners the adjoining segment.
+
+A straight port-to-port edge comes back from the search with no interior points, which would lose the attachment
+offsets, so `midBends` synthesises two. They sit at a third and two thirds of the run, not both at the midpoint:
+coincident points divide the run into two halves, and since the renderer centres the badge on whichever segment holds
+the middle of the route, the badge would centre on a half-run and land hard against a box.
+
+There is deliberately **no** separate nudge pass over individual segments. Attachment points are allocated per side and
+the reuse penalty pushes unrelated routes onto neighbouring corridors, so there is nothing left to separate — and a pass
+that moved individual segments would move one member of a pair and not the other, which destroyed the symmetry of a
+pair's two routes.
+
+```
+clearance      18    how far a route stays from a box
+laneGap        20    lane separation and attachment-point pitch; above the 18 px badge height
+bendCost       60    px-equivalent cost of a corner
+earlyTurnBias  0.08  per-pixel cost of turning late rather than early
+reuseCost      120   cost of reusing a segment an earlier route took
+borderInset    10    how far an attachment point stays from a corner
+```
+
+**Rounding.** Ports and stubs are rounded to integers, and `squash()` forces sub-pixel steps onto an axis. An odd box
+height would otherwise put a port half a pixel off its own stub, and that step reads as a separate segment running the
+other way — which the lane phase then shifts along the wrong axis, breaking the corner it shares with its neighbour.
+
+**What the router cannot do.** Crossings that the *placement* forces are not removable by routing. Boxes in a single row
+with a hub in the middle is the standard example: reaching the far peer means tunnelling past the near one, and the
+detour has to cross something. This is why the context menu places newly added peers on a ring around the node they came
+from (`placeAroundAnchor`) instead of using the default grid-probe placement.
+
+**When it runs.** `SchemaGraph.requestRouting()` is called by everything that moves a box: a layout run, a node
+drag-stop, a label added or removed, and a hierarchy-mode switch. A request is *held* until every box has a measured
+size — a freshly added label has none until Vue Flow's `ResizeObserver` fires, and routing against a partial set would
+drop every edge touching it — and `onNodesChange` retries the held request as measurements arrive. The label-add path
+also refits the viewport, since ring-placed peers usually land off-screen.
+
+A view loaded from disk keeps its stored routes so hand-placed bends survive; a view that has never been routed gets one
+pass once its nodes are measured (`routeOnceIfUnrouted`).
+
+---
+
+### 6.14 Connection Points
+
+`composables/useConnectionPoints.js` assigns an attachment point to every edge end that has no route of its own. Since
+the router (§6.13) gives every edge a route and its own attachment point, this only governs the window before a view's
+first routing pass and the case where a user has deleted an edge's bends. `projectOntoBorder`, exported from the same
+module, is the part both edge components use on every routed edge.
+
+`computeAnchors(nodeGeom, edges)` is called once in the `flowEdges` computed, where it has full-graph visibility, and
+stamps `edge.data.sourceAnchor` / `targetAnchor`. It works in three steps:
+
+1. **Side.** `pickSide(cx, cy, w, h, px, py)` returns which side a ray toward the other endpoint exits through. A
+   near-zero delta on one axis yields `Infinity` for that axis's `t`, so it cannot wrongly win as the smaller value.
+   The router picks sides the same way, so a routed and an unrouted edge leave from the same side.
+2. **Order.** Edges landing on the same side are sorted by the other endpoint's position projected onto that side's
+   axis. Sorting before spreading is what stops edges sharing a side from crossing each other.
+3. **Spread.** Each edge gets `frac = band.lo + (band.hi - band.lo) × (i + 1) / (n + 1)` along the side.
+
+The `(i+1)/(n+1)` spread reproduces the sensible cases of the fixed three-slot scheme it replaced — one edge lands mid-
+side, three land at roughly quarter points — while giving a fourth and fifth edge their own points instead of collapsing
+them onto a shared one.
+
+```
+Nominal band  0.04 … 0.96   (inset so an anchor never lands on a corner)
+Widest band   0.02 … 0.98   (used only when the nominal cannot hold MIN_SEP_PX)
+MIN_SEP_PX    14
+```
+
+`fitBand()` falls back to the widest band when the nominal one cannot keep anchors 14 px apart. Past that the spacing
+simply degrades: crowding is not hidden by collapsing edges onto one point, because on a hand-placed node it is a
+legitimate signal that the node carries more edges than its side can show.
+
+**Self-loop reservation.** `PolylineEdge.loopWaypointsForSide` attaches a loop a quarter of the box width in from the
+right edge — `frac 0.75` — on both the top and bottom sides. Each self-loop therefore reserves the band `0.62 … 0.88`
+on those two sides, and other edges landing there are spread across `0.04 … 0.58` only. Multiple self-loops share the
+one reservation; stacking them apart is `selfLoopIndex`'s job (§6.3).
+
+`resolveAnchor(geom, anchor)` turns a `{side, frac}` anchor into absolute coordinates. It still accepts the older
+`{side, point}` form (`1|2|3` for 25/50/75%) so an anchor from an earlier build resolves rather than collapsing to the
+box centre.
+
+`projectOntoBorder(geom, point)` is exported from the same module: it lands a point on the border perpendicular to the
+side it faces, clamped 4 px in from the corners. Both edge components use it for routed edges.
 
 **Canvas background depth:** `SchemaGraph` applies `background: var(--bg-elevated)` to both `.vue-flow` and
 `.vue-flow__background` via `:deep()` scoped CSS. This makes the canvas one step lighter than the side panels (
@@ -731,7 +902,7 @@ Used for individual entity nodes in all hierarchy modes.
 
 ```
 ┌──────────────────────────────────────────┐
-│  ████  NodeName    [ENTITY]  ┊  1.2M    │  ← node-header
+│  ████  NodeName    [ENTITY]  ┊   1.2M    │  ← node-header
 ├──────────────────────────────────────────┤
 │  [Status] [Active]                       │  ← tag-chips (if any TAGs absorbed)
 ├──────────────────────────────────────────┤
@@ -795,10 +966,9 @@ pipeline has seven stages:
 Stage 1  Node geometry          centres + dimensions from Vue Flow
 Stage 2  Virtual waypoints      auto-generated for parallel pairs (no user waypoints yet)
 Stage 3  allPoints              full ordered sequence: start, [waypoints], end
-Stage 4  Border intersection    start/end snapped from node centres to node borders
-Stage 5  Line shortening        last segment trimmed 2 px so arrowhead tip does not overlap node HTML
-Stage 6  Arrowhead polygon      triangle computed from trimmed tip + penultimate point
-Stage 7  Label placement        midpoint of middle segment, rotated to segment angle
+Stage 4  Endpoint resolution    adjacent bend projected onto the border, else the shared anchor
+Stage 5  Arrowhead polygon      triangle computed from the tip + penultimate point
+Stage 6  Label placement        midpoint of the flow-aligned segment, rotated to its angle
 ```
 
 ---
@@ -859,54 +1029,34 @@ else:                          [start, end]
 
 ---
 
-#### Stage 4 — Border Intersection (`bboxEdgePoint`)
+#### Stage 4 — Endpoint Resolution
 
-`bboxEdgePoint` computes where the ray from centre `(cx, cy)` toward a target point `(tx, ty)` exits the rectangle of
-size `w × h` centred at `(cx, cy)`:
+Every non-self-loop lands on its node border perpendicular to the side it faces. Two sources, in precedence order:
 
-```
-hw = w / 2,   hh = h / 2
+1. **Its own bends** (`projectedEndpoints`). When the edge has waypoints — from the router or from the user dragging a
+   bend — the adjacent waypoint is projected onto the facing border with `projectOntoBorder` (§6.14). For a routed edge
+   this reproduces the attachment point the router chose, which is why it never has to be stored (§6.13).
+2. **The shared anchor** (`resolvedAnchors`). With no waypoints, the `{side, frac}` anchor `SchemaGraph.vue` assigned
+   the edge is resolved against the node box (§6.14).
 
-t = min(hw / |dx|,  hh / |dy|)
+If neither is available yet — the anchors are recomputed asynchronously as `flowEdges` re-evaluates — the endpoints fall
+back to the box centres rather than to nothing.
 
-exit point = (cx + dx×t,  cy + dy×t)
-```
+Self-loops take neither path: they derive their attachment faces from their own waypoint rectangle (§8.2).
 
-**Overlap-aware routing (no waypoints):** When two bounding boxes share a vertical range (y-overlap > 0) and the nodes
-are side by side (`|dx| ≥ |dy|`), the edge is routed **horizontally** through the overlap midpoint:
-
-```
-y = (max(sTop, tTop) + min(sBot, tBot)) / 2
-start = (sRight or sLeft, y)
-end   = (tLeft  or tRight, y)
-```
-
-Symmetrically, when boxes share a horizontal range and are stacked, the edge routes **vertically**. Diagonal clip is the
-fallback for nodes separated with no axis overlap.
+Because the approach is perpendicular and the tip lands exactly on the border, there is **no line shortening**. The
+arrowhead body extends backwards from the tip, so it sits wholly outside the node's HTML element even though Vue Flow
+renders that element above the SVG layer.
 
 ---
 
-#### Stage 5 — Line Shortening
-
-`trimmedPoints` shortens the last segment by 2 px toward the penultimate point to prevent the arrowhead tip from
-appearing inside the HTML node element:
-
-```
-dx = last.x − prev.x,   dy = last.y − prev.y,   len = √(dx²+dy²)
-
-if len > 12:
-  trimmedEnd = last − 2 × (dx/len, dy/len)
-```
-
----
-
-#### Stage 6 — Arrowhead
+#### Stage 5 — Arrowhead
 
 The arrowhead is a plain `<polygon>` (no SVG `<marker>`, which can lose its reference on re-render):
 
 ```
-tip   = trimmedPoints[last]
-prev  = trimmedPoints[last−1]
+tip   = allPoints[last]
+prev  = allPoints[last−1]
 
 size  = 10 px
 theta = 36° (π/5)   →  half-angle of the arrowhead cone
@@ -917,18 +1067,57 @@ right base point:  tip − size × (nx·cos θ − ny·sin θ,  ny·cos θ + nx�
 
 ---
 
-#### Stage 7 — Label Placement
+#### Stage 6 — Label Placement
 
-The label is placed at the midpoint of the **middle segment** of `allPoints`:
+Placement lives in `composables/useEdgeLabel.js` — `chooseLabelSegment` and `labelAnchor` — so its rules can be unit
+tested (`test/edgeLabel.test.js`). `PolylineEdge` supplies the points, the badge width and the sibling position, and
+derives `labelAngle` from the chosen segment.
+
+An orthogonal route's channel run crosses the gap perpendicular to the flow, so placing the badge there would stand
+every label on its end. The flow axis is read from the route itself: the first segment always leaves the source along
+it. Among the segments with that orientation the badge takes the one holding the **middle of the route by path
+length**.
 
 ```
-mid segment index = floor((len(allPoints) − 1) / 2)
-labelPos = midpoint of allPoints[mid] → allPoints[mid+1]
+first segment horizontal  →  flow-aligned segment holding the route's midpoint
+first segment vertical    →  same, on the vertical runs
+otherwise (no bends, or user-placed diagonal bends)
+                          →  middle segment by index, as before
 ```
 
-The label is rendered as an SVG `<g>` with `rotate(angle)` clamped to `(−90°, 90°]` so text never appears upside-down.
-An opaque background `<rect>` (`width = label.length × 7.5 + 12 px, height = 18 px`) visually breaks the polyline at the
-label position.
+Middle-of-the-route rather than longest-segment because it is the part furthest from both boxes: on the FeatureItem
+reference view the longest-segment rule left a badge flush against a node (0 px clearance) where this rule keeps 7 px.
+It is *not* what makes the badge stable under a drag — that is `earlyTurnBias` in §6.13; a badge follows its route, so
+an unstable route moved the badge whichever segment rule was in force.
+
+Two details that are easy to get wrong:
+
+- **Collinear legs are one run.** A straight route carries synthesised bends only to encode its attachment points
+  (§6.13). Measured as separate segments those thirds are far shorter than a badge, so consecutive collinear segments
+  are coalesced before any of them is considered.
+- **A badge that fits nowhere along the flow moves off it.** When no flow-aligned run can hold the badge, it goes on the
+  longest segment of any orientation that can. On a top-down layout that is a horizontal leg, where the label also reads
+  upright. Only if nothing fits at all does it fall back to the flow-aligned run nearest the middle.
+
+Deriving this from the edge's own geometry rather than from injected state is deliberate: the offscreen graphs used for
+PNG export (§5.3) are separate component instances, and anything session-scoped would place their labels differently
+from the canvas the user is looking at.
+
+`labelPos` centres the badge on that segment. Edges joining the same pair of labels run one lane apart, which is barely
+more than a badge is thick, so their badges are additionally spread *along* the run — symmetrically about the centre, by
+`labelBgWidth + BADGE_GAP` per step, so the group still reads as centred rather than each badge sitting at its own
+arbitrary fraction. The spread is clamped by `BADGE_MARGIN` to keep every badge inside its own segment.
+
+The offset direction is canonicalised to the geometrically lower end of the segment rather than taken from the
+direction of travel: an edge and its reverse partner traverse their runs in opposite directions, so an offset from each
+one's own start would move both to the same physical point.
+
+`siblingIndex` / `siblingCount` come from `SchemaGraph`'s parallel-edge grouping and count only the edges the router
+pairs up, excluding self-loops.
+
+The label is rendered as an SVG `<g>` with `rotate(angle)` clamped to `(−90°, 90°]` so text never appears upside-down —
+on a flow-aligned segment that means upright under LR and rotated under TB. An opaque background `<rect>`
+(`width = label.length × 7.5 + 12 px, height = 18 px`) visually breaks the polyline at the label position.
 
 ---
 
@@ -941,25 +1130,24 @@ label position.
                         │
          ┌──────────────┴──────────────┐
          │                             │
-   virtualWaypoints              user waypoints
-   (parallel offset,              (from localWaypoints
-    1/3 and 2/3 points)            injected Map)
+   virtualWaypoints              waypoints
+   (parallel offset,              (ELK route or user bends,
+    1/3 and 2/3 points)            from injected localWaypoints)
          │                             │
          └──────────────┬──────────────┘
                         │
                    allPoints
-           [bboxEdgePoint(start), ...wps, bboxEdgePoint(end)]
+        [endpoint(start), ...wps, endpoint(end)]
+         endpoint = projectOntoBorder(box, adjacent wp)
+                    else resolveAnchor(box, anchor)
                         │
-                        │  trim last 2 px
-                        │
-                  trimmedPoints
                  /              \
         visible polyline      arrowhead polygon
-                 \              /
+                 \              /   (tip flush on the border)
                   SVG rendered
                         │
-                  labelPos (mid segment midpoint)
-                  labelAngle (clamped to ±90°)
+                  labelSegment (longest flow-aligned segment)
+                  labelPos / labelAngle (clamped to ±90°)
                         │
                   SVG label + background rect
 ```
@@ -994,7 +1182,8 @@ STUB   = 20
 ```
 
 Using `effectiveLbw` (the same value for all loops on the node) ensures `GAP_V` is identical across loops, so the top
-and bottom horizontal stub lines are colinear and render as a single merged line. The stacking increment `lbh + 10 = 28 px`
+and bottom horizontal stub lines are colinear and render as a single merged line. The stacking increment
+`lbh + 10 = 28 px`
 is constant, giving a 10 px gap between adjacent rotated badge edges — matching the gap used for top/bottom loops.
 
 For **top/bottom** sides the label is not rotated. `GAP_H` (horizontal clearance beyond the node width) is computed per
@@ -1009,18 +1198,22 @@ that side using the loop's `selfLoopIndex` as the slot, so co-located loops drag
 
 ### 8.3 InheritanceEdge.vue
 
-Renders `extends` hierarchy edges as dashed lines with a UML hollow-triangle arrowhead at the parent end. Used only in *
-*Edges** hierarchy mode.
+Renders `extends` hierarchy edges as dashed polylines with a UML hollow-triangle arrowhead at the parent end. Used only
+in **Edges** hierarchy mode.
 
 ```
   Child ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ △ Parent
 ```
 
-Endpoint geometry uses the same overlap-aware routing as `PolylineEdge` (§8.1 Stage 4). The component guards on
-`v-if="nodeGeometry"` — the edge is not rendered until both nodes are measured.
+Inheritance edges are routed like every other edge (§6.13) — hence a `<polyline>` rather than a `<line>`. Endpoint resolution follows the same precedence as
+`PolylineEdge` (§8.1 Stage 4): `projectOntoBorder` against the adjacent bend when the edge has waypoints, otherwise the
+shared `{side, frac}` anchor, otherwise box centres. The component injects `localWaypoints` read-only — bends are never
+user-editable here, because an inheritance edge is structural and is only ever routed by the layout.
 
-The arrowhead tip sits **at the node border** with no inward trim (the hollow triangle has no HTML to be occluded by).
-Half-angle 30° for a slimmer UML style. Stroke: `stroke-dasharray="6 4"`.
+The arrowhead is computed from the **final** segment, so it points correctly on a bent route. Its tip sits at the node
+border with no inward trim. Half-angle 30° for a slimmer UML style. Stroke: `stroke-dasharray="6 4"`.
+
+The component guards on `v-if="nodeGeometry"` — the edge is not rendered until both nodes are measured.
 
 ---
 
@@ -1136,8 +1329,8 @@ Vue Flow ships with its own stylesheet. `style.css` overrides the relevant parts
 
 ```css
 .vue-flow → background:
-
 var
+
 (
 --bg-base
 
