@@ -43,7 +43,10 @@ class HtmlGeneratorTest {
             assertThat(text).contains("WORKS_IN");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
             });
         }
     }
@@ -60,7 +63,10 @@ class HtmlGeneratorTest {
             assertThat(text).contains("Core ERP");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
             });
         }
     }
@@ -77,7 +83,10 @@ class HtmlGeneratorTest {
             assertThat(text).doesNotContain("Core ERP");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
             });
         }
     }

@@ -21,7 +21,8 @@ import java.util.stream.Collectors;
  */
 final class ParquetTypeMapper {
 
-    private ParquetTypeMapper() {}
+    private ParquetTypeMapper() {
+    }
 
     /**
      * Returns the column name suffix for use in neo4j-admin import headers.
@@ -63,19 +64,15 @@ final class ParquetTypeMapper {
      */
     static Type optionalPropertyField(String columnName, List<String> types) {
         return switch (scalarType(types)) {
-            case LONG ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case DOUBLE ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.DOUBLE, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case BOOLEAN ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.BOOLEAN, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case null, default ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
-                            .as(LogicalTypeAnnotation.stringType())
-                            .named(columnName);
+            case LONG -> Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case DOUBLE -> Types.primitive(PrimitiveType.PrimitiveTypeName.DOUBLE, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case BOOLEAN -> Types.primitive(PrimitiveType.PrimitiveTypeName.BOOLEAN, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case null, default -> Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
+                    .as(LogicalTypeAnnotation.stringType())
+                    .named(columnName);
         };
     }
 

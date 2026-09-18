@@ -53,22 +53,6 @@ public class RelTypeGrouper {
     }
 
     /**
-     * Detected parameterised groups: stable base name → sorted list of member type names.
-     * Groups with fewer than {@code minGroupSize} members are absent; their names appear in
-     * {@link #getUngroupedNames()} instead.
-     */
-    public Map<String, List<String>> getGroups() {
-        return groups;
-    }
-
-    /**
-     * Type names that did not qualify for any group and should be collected individually.
-     */
-    public List<String> getUngroupedNames() {
-        return ungroupedNames;
-    }
-
-    /**
      * Builds a grouped {@link RelationshipTypeInfo} from precomputed stats.
      * Type-parameter slots and instance names are derived from {@code memberNames} alone.
      */
@@ -127,6 +111,22 @@ public class RelTypeGrouper {
             }
         }
         return String.join("_", Arrays.copyOf(reference, stableLen));
+    }
+
+    /**
+     * Detected parameterised groups: stable base name → sorted list of member type names.
+     * Groups with fewer than {@code minGroupSize} members are absent; their names appear in
+     * {@link #getUngroupedNames()} instead.
+     */
+    public Map<String, List<String>> getGroups() {
+        return groups;
+    }
+
+    /**
+     * Type names that did not qualify for any group and should be collected individually.
+     */
+    public List<String> getUngroupedNames() {
+        return ungroupedNames;
     }
 
     private Map<String, List<String>> detect(List<String> names, int minGroupSize) {

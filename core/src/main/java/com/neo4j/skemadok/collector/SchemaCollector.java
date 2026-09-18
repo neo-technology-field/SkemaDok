@@ -22,37 +22,13 @@ public class SchemaCollector {
 
     /**
      * @param collectDistinctValueCounts whether to collect a capped distinct-value count per
-     *                                    scalar node property (see {@link DistinctValueCounter})
+     *                                   scalar node property (see {@link DistinctValueCounter})
      * @param distinctValueCap           cap used by the distinct-value-count query; counts above
      *                                   this are reported as capped rather than exact
      */
     public SchemaCollector(boolean collectDistinctValueCounts, int distinctValueCap) {
         this.collectDistinctValueCounts = collectDistinctValueCounts;
         this.distinctValueCap = distinctValueCap;
-    }
-
-    /**
-     * A single row from db.schema.nodeTypeProperties() after UNWIND, carrying the original
-     * nodeLabels size so Java can distinguish single-label rows (authoritative for mandatory)
-     * from multi-label rows (mandatory flag describes the combination, not the individual label).
-     */
-    private record RawPropertyRow(String propertyName, List<String> types, boolean mandatory, int labelCount) {
-    }
-
-    /**
-     * Result of label property collection: the merged property list per label; the set of
-     * labels that appear in at least one single-label node combination (i.e. ever appear
-     * alone); and the set of labels with no non-blank property rows (property-free labels
-     * seen only in property-free combinations, or not seen by the procedure at all).
-     *
-     * <p>Labels in {@code noPropertyEvidence} cannot be reliably auto-classified as TAG —
-     * there is no structural signal to distinguish an entity from a boolean flag, so they
-     * are left as ENTITY.
-     */
-    private record LabelSchema(
-            Map<String, List<PropertyInfo>> properties,
-            Set<String> appearsAlone,
-            Set<String> noPropertyEvidence) {
     }
 
     /**
@@ -139,7 +115,6 @@ public class SchemaCollector {
         }
     }
 
-
     private long getLabelCount(Session session, String label) {
 
         try {
@@ -184,7 +159,6 @@ public class SchemaCollector {
             return Collections.emptyMap();
         }
     }
-
 
     /**
      * Returns the Neo4j server version string from dbms.components().
@@ -273,7 +247,6 @@ public class SchemaCollector {
 
         return new LabelSchema(properties, appearsAlone, noPropertyEvidence);
     }
-
 
     /**
      * Promotes TAGs to ENTITY when every one of their co-labels is also a TAG.
@@ -744,5 +717,29 @@ public class SchemaCollector {
                 .map(e -> e.getKey() + "=" + e.getValue())
                 .sorted()
                 .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /**
+     * A single row from db.schema.nodeTypeProperties() after UNWIND, carrying the original
+     * nodeLabels size so Java can distinguish single-label rows (authoritative for mandatory)
+     * from multi-label rows (mandatory flag describes the combination, not the individual label).
+     */
+    private record RawPropertyRow(String propertyName, List<String> types, boolean mandatory, int labelCount) {
+    }
+
+    /**
+     * Result of label property collection: the merged property list per label; the set of
+     * labels that appear in at least one single-label node combination (i.e. ever appear
+     * alone); and the set of labels with no non-blank property rows (property-free labels
+     * seen only in property-free combinations, or not seen by the procedure at all).
+     *
+     * <p>Labels in {@code noPropertyEvidence} cannot be reliably auto-classified as TAG —
+     * there is no structural signal to distinguish an entity from a boolean flag, so they
+     * are left as ENTITY.
+     */
+    private record LabelSchema(
+            Map<String, List<PropertyInfo>> properties,
+            Set<String> appearsAlone,
+            Set<String> noPropertyEvidence) {
     }
 }

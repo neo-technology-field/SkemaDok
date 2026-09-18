@@ -4,13 +4,7 @@ import com.neo4j.skemadok.model.ConstraintInfo;
 import com.neo4j.skemadok.model.LabelInfo;
 import com.neo4j.skemadok.model.LabelRole;
 
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 /**
  * Immutable view over a schema's constraint list, surfacing the two questions the planner and
@@ -31,7 +25,9 @@ public record UniquenessConstraints(
         Map<String, Set<String>> uniquePropsByOwner,
         Set<String> entityLabelsWithUniqueness) {
 
-    /** Builds the view from a schema's raw constraint list (may be {@code null} or empty). */
+    /**
+     * Builds the view from a schema's raw constraint list (may be {@code null} or empty).
+     */
     public static UniquenessConstraints from(List<ConstraintInfo> constraints) {
         var propsByOwner = new HashMap<String, Set<String>>();
         var entitiesWithUniqueness = new HashSet<String>();
@@ -55,7 +51,26 @@ public record UniquenessConstraints(
         return new UniquenessConstraints(Map.copyOf(propsByOwner), Set.copyOf(entitiesWithUniqueness));
     }
 
-    /** Properties on {@code owner} that must receive unique-per-index values during seeding. */
+    private static boolean isEntityUniquenessOrKey(String type) {
+        return switch (type) {
+            case "UNIQUENESS", "NODE_UNIQUENESS", "NODE_KEY" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isAnyUniquenessOrKey(String type) {
+        return switch (type) {
+            case "UNIQUENESS", "NODE_UNIQUENESS",
+                 "RELATIONSHIP_UNIQUENESS", "REL_UNIQUENESS",
+                 "NODE_KEY",
+                 "RELATIONSHIP_KEY", "REL_KEY" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Properties on {@code owner} that must receive unique-per-index values during seeding.
+     */
     public Set<String> uniquePropertiesOf(String owner) {
         return uniquePropsByOwner.getOrDefault(owner, Set.of());
     }
@@ -72,22 +87,5 @@ public record UniquenessConstraints(
                 .map(LabelInfo::getName)
                 .filter(name -> !entityLabelsWithUniqueness.contains(name))
                 .toList();
-    }
-
-    private static boolean isEntityUniquenessOrKey(String type) {
-        return switch (type) {
-            case "UNIQUENESS", "NODE_UNIQUENESS", "NODE_KEY" -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean isAnyUniquenessOrKey(String type) {
-        return switch (type) {
-            case "UNIQUENESS", "NODE_UNIQUENESS",
-                 "RELATIONSHIP_UNIQUENESS", "REL_UNIQUENESS",
-                 "NODE_KEY",
-                 "RELATIONSHIP_KEY", "REL_KEY" -> true;
-            default -> false;
-        };
     }
 }

@@ -20,42 +20,42 @@
 
     <!-- Wide transparent hit area so the user can click the line more easily -->
     <polyline
-      :points="svgPoints"
-      fill="none"
-      stroke="transparent"
-      stroke-width="14"
-      class="edge-hitarea"
+        :points="svgPoints"
+        class="edge-hitarea"
+        fill="none"
+        stroke="transparent"
+        stroke-width="14"
     />
 
     <!-- Visible polyline — lands flush on the node border -->
     <polyline
-      :points="svgPoints"
-      fill="none"
-      stroke-width="1.5"
-      :style="{ stroke: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
+        :points="svgPoints"
+        :style="{ stroke: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
+        fill="none"
+        stroke-width="1.5"
     />
 
     <!-- Arrowhead polygon — always rendered, no marker reference needed -->
     <polygon
-      v-if="arrowPolygon"
-      :points="arrowPolygon"
-      :style="{ fill: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
+        v-if="arrowPolygon"
+        :points="arrowPolygon"
+        :style="{ fill: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
     />
 
     <!-- Waypoint handles (draggable; double-click to remove). Hidden for self-loops:
          the badge drag is the only repositioning mechanism there, and showing
          individual handles would let the user break the rectangular shape. -->
     <circle
-      v-for="(wp, i) in (isSelfLoop ? [] : waypoints)"
-      :key="`wp-${i}`"
-      :cx="wp.x"
-      :cy="wp.y"
-      r="5"
-      stroke-width="1.5"
-      class="waypoint-handle"
-      :style="{ fill: 'var(--bg-elevated)', stroke: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
-      @mousedown.stop.prevent="startWaypointDrag(i, $event)"
-      @dblclick.stop="removeWaypoint(i)"
+        v-for="(wp, i) in (isSelfLoop ? [] : waypoints)"
+        :key="`wp-${i}`"
+        :cx="wp.x"
+        :cy="wp.y"
+        :style="{ fill: 'var(--bg-elevated)', stroke: selected ? 'var(--accent-bright)' : 'var(--amber)' }"
+        class="waypoint-handle"
+        r="5"
+        stroke-width="1.5"
+        @mousedown.stop.prevent="startWaypointDrag(i, $event)"
+        @dblclick.stop="removeWaypoint(i)"
     ><title>Drag to move · Double-click to remove</title></circle>
 
     <!--
@@ -66,52 +66,54 @@
       downward with a divider and one row per property.
     -->
     <g
-      v-if="data?.label"
-      class="edge-badge"
-      :transform="`translate(${labelPos.x}, ${labelPos.y}) rotate(${labelAngle})`"
-      :style="isSelfLoop ? { cursor: isDraggingLoop ? 'grabbing' : 'grab' } : {}"
-      @pointerdown="onBadgePointerDown"
+        v-if="data?.label"
+        :style="isSelfLoop ? { cursor: isDraggingLoop ? 'grabbing' : 'grab' } : {}"
+        :transform="`translate(${labelPos.x}, ${labelPos.y}) rotate(${labelAngle})`"
+        class="edge-badge"
+        @pointerdown="onBadgePointerDown"
     >
       <rect
-        :x="-labelBgWidth / 2"
-        y="-9"
-        :width="labelBgWidth"
-        :height="labelBgHeight"
-        rx="3"
-        stroke-width="0.5"
-        :style="{ fill: selected ? 'var(--accent-dim)' : 'var(--bg-elevated)', stroke: 'var(--amber)' }"
+          :height="labelBgHeight"
+          :style="{ fill: selected ? 'var(--accent-dim)' : 'var(--bg-elevated)', stroke: 'var(--amber)' }"
+          :width="labelBgWidth"
+          :x="-labelBgWidth / 2"
+          rx="3"
+          stroke-width="0.5"
+          y="-9"
       />
       <text
-        x="0"
-        y="0"
-        text-anchor="middle"
-        dominant-baseline="central"
-        font-size="11"
-        class="edge-label-text"
-        :style="{ fill: selected ? 'var(--accent-bright)' : 'var(--text-secondary)' }"
-      >{{ data.label }}</text>
+          :style="{ fill: selected ? 'var(--accent-bright)' : 'var(--text-secondary)' }"
+          class="edge-label-text"
+          dominant-baseline="central"
+          font-size="11"
+          text-anchor="middle"
+          x="0"
+          y="0"
+      >{{ data.label }}
+      </text>
       <template v-if="annotatedDisplayProps.length">
         <line
-          :x1="-labelBgWidth / 2 + 4"
-          y1="9"
-          :x2="labelBgWidth / 2 - 4"
-          y2="9"
-          stroke-width="0.75"
-          :style="{ stroke: 'var(--border-strong)' }"
+            :style="{ stroke: 'var(--border-strong)' }"
+            :x1="-labelBgWidth / 2 + 4"
+            :x2="labelBgWidth / 2 - 4"
+            stroke-width="0.75"
+            y1="9"
+            y2="9"
         />
         <text
-          v-for="(prop, i) in annotatedDisplayProps"
-          :key="prop.name"
-          x="0"
-          :y="22 + i * 16"
-          text-anchor="middle"
-          font-size="10"
-          class="edge-label-text"
-          :style="{
+            v-for="(prop, i) in annotatedDisplayProps"
+            :key="prop.name"
+            :style="{
             fill: 'var(--text-muted)',
             textDecoration: prop.marker === 'constrained' ? 'underline solid' : prop.marker === 'indexed' ? 'underline dotted' : 'none'
           }"
-        >{{ prop.name }}</text>
+            :y="22 + i * 16"
+            class="edge-label-text"
+            font-size="10"
+            text-anchor="middle"
+            x="0"
+        >{{ prop.name }}
+        </text>
       </template>
     </g>
 
@@ -119,45 +121,45 @@
          pointer-events inactive when edge is not hovered so invisible handles
          never silently block badge clicks. -->
     <circle
-      v-for="(mp, i) in (isSelfLoop ? [] : segmentMidpoints)"
-      :key="`mp-${i}`"
-      :cx="mp.x"
-      :cy="mp.y"
-      r="5"
-      stroke-width="1.5"
-      class="midpoint-handle"
-      :style="{ fill: 'var(--bg-elevated)', stroke: 'var(--amber)' }"
-      @mousedown.stop.prevent="insertAndDrag(i, mp, $event)"
+        v-for="(mp, i) in (isSelfLoop ? [] : segmentMidpoints)"
+        :key="`mp-${i}`"
+        :cx="mp.x"
+        :cy="mp.y"
+        :style="{ fill: 'var(--bg-elevated)', stroke: 'var(--amber)' }"
+        class="midpoint-handle"
+        r="5"
+        stroke-width="1.5"
+        @mousedown.stop.prevent="insertAndDrag(i, mp, $event)"
     />
   </g>
 </template>
 
 <script setup>
-import { computed, inject, ref } from 'vue'
-import { useVueFlow } from '@vue-flow/core'
-import { resolveAnchor, projectOntoBorder } from '../composables/useConnectionPoints.js'
-import { chooseLabelSegment, labelAnchor } from '../composables/useEdgeLabel.js'
+import {computed, inject, ref} from 'vue'
+import {useVueFlow} from '@vue-flow/core'
+import {projectOntoBorder, resolveAnchor} from '../composables/useConnectionPoints.js'
+import {chooseLabelSegment, labelAnchor} from '../composables/useEdgeLabel.js'
 
 const props = defineProps({
-  id:       { type: String,  required: true },
-  source:   String,
-  target:   String,
-  sourceX:  { type: Number, required: true },
-  sourceY:  { type: Number, required: true },
-  targetX:  { type: Number, required: true },
-  targetY:  { type: Number, required: true },
-  data:     Object,
-  selected: { type: Boolean, default: false }
+  id: {type: String, required: true},
+  source: String,
+  target: String,
+  sourceX: {type: Number, required: true},
+  sourceY: {type: Number, required: true},
+  targetX: {type: Number, required: true},
+  targetY: {type: Number, required: true},
+  data: Object,
+  selected: {type: Boolean, default: false}
 })
 
-const { screenToFlowCoordinate, findNode } = useVueFlow()
+const {screenToFlowCoordinate, findNode} = useVueFlow()
 
 const localWaypoints = inject('localWaypoints')
-const setWaypoints   = inject('setWaypoints')
+const setWaypoints = inject('setWaypoints')
 
 const annotatedDisplayProps = computed(() =>
-  props.data?.annotatedDisplayProps
-    ?? (props.data?.displayProperties ?? []).map(n => ({ name: n, marker: null }))
+    props.data?.annotatedDisplayProps
+    ?? (props.data?.displayProperties ?? []).map(n => ({name: n, marker: null}))
 )
 
 const waypoints = computed(() => localWaypoints?.value?.[props.id] ?? [])
@@ -169,9 +171,9 @@ const isSelfLoop = computed(() => props.source === props.target)
 const nodeGeometry = computed(() => {
   const srcNode = findNode(props.source)
   const tgtNode = findNode(props.target)
-  const sw = srcNode?.data?.groupWidth  ?? srcNode?.dimensions?.width
+  const sw = srcNode?.data?.groupWidth ?? srcNode?.dimensions?.width
   const sh = srcNode?.data?.groupHeight ?? srcNode?.dimensions?.height
-  const tw = tgtNode?.data?.groupWidth  ?? tgtNode?.dimensions?.width
+  const tw = tgtNode?.data?.groupWidth ?? tgtNode?.dimensions?.width
   const th = tgtNode?.data?.groupHeight ?? tgtNode?.dimensions?.height
   if (!sw || !sh || !tw || !th) return null
   return {
@@ -198,8 +200,8 @@ const resolvedAnchors = computed(() => {
   const targetAnchor = props.data?.targetAnchor
   if (!geo || !sourceAnchor || !targetAnchor) return null
   return {
-    start: resolveAnchor({ cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh }, sourceAnchor),
-    end:   resolveAnchor({ cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th }, targetAnchor)
+    start: resolveAnchor({cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh}, sourceAnchor),
+    end: resolveAnchor({cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th}, targetAnchor)
   }
 })
 
@@ -211,8 +213,8 @@ const projectedEndpoints = computed(() => {
   const pts = waypoints.value
   if (!geo || isSelfLoop.value || pts.length === 0) return null
   return {
-    start: projectOntoBorder({ cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh }, pts[0]),
-    end:   projectOntoBorder({ cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th }, pts[pts.length - 1])
+    start: projectOntoBorder({cx: geo.scx, cy: geo.scy, w: geo.sw, h: geo.sh}, pts[0]),
+    end: projectOntoBorder({cx: geo.tcx, cy: geo.tcy, w: geo.tw, h: geo.th}, pts[pts.length - 1])
   }
 })
 
@@ -233,9 +235,9 @@ const LOOP_SIDES = ['right', 'bottom', 'left', 'top']
  * Left/top/bottom ignore stackIndex — they are only used for stored (user-dragged) waypoints.
  */
 function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
-  const STUB  = 20                      // minimum clearance between box edge and path corner
-  const lbw   = labelBgWidth.value      // reltype box width (= vertical extent when rotated 90°)
-  const lbh   = labelBgHeight.value     // reltype box height
+  const STUB = 20                      // minimum clearance between box edge and path corner
+  const lbw = labelBgWidth.value      // reltype box width (= vertical extent when rotated 90°)
+  const lbh = labelBgHeight.value     // reltype box height
   const halfW = w / 2, halfH = h / 2
   const ax = w * 0.25, ay = h * 0.25   // attachment offset from centre
 
@@ -249,10 +251,10 @@ function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
       const GAP_H = 20 + stackIndex * (lbh + 10)   // constant increment matching top/bottom
       const rx = cx + halfW + GAP_H + effectiveLbw / 2
       return [
-        { x: cx + ax, y: cy - halfH - GAP_V },
-        { x: rx,      y: cy - halfH - GAP_V },
-        { x: rx,      y: cy + halfH + GAP_V },
-        { x: cx + ax, y: cy + halfH + GAP_V },
+        {x: cx + ax, y: cy - halfH - GAP_V},
+        {x: rx, y: cy - halfH - GAP_V},
+        {x: rx, y: cy + halfH + GAP_V},
+        {x: cx + ax, y: cy + halfH + GAP_V},
       ]
     }
     case 'left': {
@@ -261,10 +263,10 @@ function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
       const GAP_H = 20 + stackIndex * (lbh + 10)
       const rx = cx - halfW - GAP_H - effectiveLbw / 2
       return [
-        { x: cx - ax, y: cy + halfH + GAP_V },
-        { x: rx,      y: cy + halfH + GAP_V },
-        { x: rx,      y: cy - halfH - GAP_V },
-        { x: cx - ax, y: cy - halfH - GAP_V },
+        {x: cx - ax, y: cy + halfH + GAP_V},
+        {x: rx, y: cy + halfH + GAP_V},
+        {x: rx, y: cy - halfH - GAP_V},
+        {x: cx - ax, y: cy - halfH - GAP_V},
       ]
     }
     case 'top': {
@@ -273,10 +275,10 @@ function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
       const GAP_V = 20 + stackIndex * (lbh + 10)
       const ry = cy - halfH - GAP_V - lbh / 2
       return [
-        { x: cx - halfW - GAP_H, y: cy - ay },
-        { x: cx - halfW - GAP_H, y: ry      },
-        { x: cx + halfW + GAP_H, y: ry      },
-        { x: cx + halfW + GAP_H, y: cy - ay },
+        {x: cx - halfW - GAP_H, y: cy - ay},
+        {x: cx - halfW - GAP_H, y: ry},
+        {x: cx + halfW + GAP_H, y: ry},
+        {x: cx + halfW + GAP_H, y: cy - ay},
       ]
     }
     case 'bottom': {
@@ -284,10 +286,10 @@ function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
       const GAP_V = 20 + stackIndex * (lbh + 10)
       const ry = cy + halfH + GAP_V + lbh / 2
       return [
-        { x: cx + halfW + GAP_H, y: cy + ay },
-        { x: cx + halfW + GAP_H, y: ry      },
-        { x: cx - halfW - GAP_H, y: ry      },
-        { x: cx - halfW - GAP_H, y: cy + ay },
+        {x: cx + halfW + GAP_H, y: cy + ay},
+        {x: cx + halfW + GAP_H, y: ry},
+        {x: cx - halfW - GAP_H, y: ry},
+        {x: cx - halfW - GAP_H, y: cy + ay},
       ]
     }
   }
@@ -296,8 +298,8 @@ function loopWaypointsForSide(side, cx, cy, w, h, stackIndex = 0) {
 /** Returns which side of the node (at cx, cy) the point (px, py) is closest to. */
 function nearestSide(cx, cy, px, py) {
   return Math.abs(px - cx) >= Math.abs(py - cy)
-    ? (px >= cx ? 'right' : 'left')
-    : (py >= cy ? 'bottom' : 'top')
+      ? (px >= cx ? 'right' : 'left')
+      : (py >= cy ? 'bottom' : 'top')
 }
 
 /**
@@ -327,20 +329,20 @@ const virtualWaypoints = computed(() => {
   const geo = nodeGeometry.value
   if (!geo) return null
   const anchors = resolvedAnchors.value
-  const start = anchors?.start ?? { x: geo.scx, y: geo.scy }
-  const end   = anchors?.end   ?? { x: geo.tcx, y: geo.tcy }
+  const start = anchors?.start ?? {x: geo.scx, y: geo.scy}
+  const end = anchors?.end ?? {x: geo.tcx, y: geo.tcy}
   const dx = end.x - start.x
   const dy = end.y - start.y
   const len = Math.sqrt(dx * dx + dy * dy)
   if (len < 1) return null
   // Right-hand perpendicular in screen space (y-axis points down)
-  const px =  dy / len
+  const px = dy / len
   const py = -dx / len
   const ox = px * offset
   const oy = py * offset
   return [
-    { x: start.x + dx / 3 + ox, y: start.y + dy / 3 + oy },
-    { x: start.x + dx * 2 / 3 + ox, y: start.y + dy * 2 / 3 + oy }
+    {x: start.x + dx / 3 + ox, y: start.y + dy / 3 + oy},
+    {x: start.x + dx * 2 / 3 + ox, y: start.y + dy * 2 / 3 + oy}
   ]
 })
 
@@ -362,21 +364,21 @@ const edgeEndpoints = computed(() => {
   const geo = nodeGeometry.value
   if (!geo) {
     return {
-      start: { x: props.sourceX, y: props.sourceY },
-      end:   { x: props.targetX, y: props.targetY }
+      start: {x: props.sourceX, y: props.sourceY},
+      end: {x: props.targetX, y: props.targetY}
     }
   }
-  const { scx, scy, sw, sh, tcx, tcy, tw, th } = geo
+  const {scx, scy, sw, sh, tcx, tcy, tw, th} = geo
 
   if (isSelfLoop.value) {
     const pts = waypoints.value.length > 0 ? waypoints.value : virtualWaypoints.value
     if (pts) {
-      const first  = pts[0]
-      const last   = pts[pts.length - 1]
-      const top    = scy - sh / 2
+      const first = pts[0]
+      const last = pts[pts.length - 1]
+      const top = scy - sh / 2
       const bottom = scy + sh / 2
-      const right  = scx + sw / 2
-      const left   = scx - sw / 2
+      const right = scx + sw / 2
+      const left = scx - sw / 2
 
       // 4-waypoint rectangular format: WP1 and WP4 share x (right/left loops) or y
       // (top/bottom loops), and that coordinate falls inside the node bounds.
@@ -385,24 +387,24 @@ const edgeEndpoints = computed(() => {
       const sameY = Math.abs(first.y - last.y) < 1
       if (sameX && first.x > left && first.x < right) {
         return first.y < scy
-          ? { start: { x: first.x, y: top    }, end: { x: last.x, y: bottom } }  // right loop
-          : { start: { x: first.x, y: bottom }, end: { x: last.x, y: top    } }  // left loop
+            ? {start: {x: first.x, y: top}, end: {x: last.x, y: bottom}}  // right loop
+            : {start: {x: first.x, y: bottom}, end: {x: last.x, y: top}}  // left loop
       }
       if (sameY && first.y > top && first.y < bottom) {
         return first.x < scx
-          ? { start: { x: left,  y: first.y }, end: { x: right, y: last.y } }  // top loop
-          : { start: { x: right, y: first.y }, end: { x: left,  y: last.y } }  // bottom loop
+            ? {start: {x: left, y: first.y}, end: {x: right, y: last.y}}  // top loop
+            : {start: {x: right, y: first.y}, end: {x: left, y: last.y}}  // bottom loop
       }
 
       // Legacy 2-waypoint fallback for old user-saved layouts
       if (Math.abs(first.x - last.x) < Math.abs(first.y - last.y)) {
         return first.x > scx
-          ? { start: { x: right, y: first.y }, end: { x: right, y: last.y  } }
-          : { start: { x: left,  y: first.y }, end: { x: left,  y: last.y  } }
+            ? {start: {x: right, y: first.y}, end: {x: right, y: last.y}}
+            : {start: {x: left, y: first.y}, end: {x: left, y: last.y}}
       } else {
         return first.y < scy
-          ? { start: { x: first.x, y: top    }, end: { x: last.x, y: top    } }
-          : { start: { x: first.x, y: bottom }, end: { x: last.x, y: bottom } }
+            ? {start: {x: first.x, y: top}, end: {x: last.x, y: top}}
+            : {start: {x: first.x, y: bottom}, end: {x: last.x, y: bottom}}
       }
     }
   }
@@ -410,20 +412,20 @@ const edgeEndpoints = computed(() => {
   // Anchor not yet computed (e.g. mid-transition before SchemaGraph.vue's
   // flowEdges recomputes) — fall back to box centres rather than nothing.
   return projectedEndpoints.value ?? resolvedAnchors.value ?? {
-    start: { x: scx, y: scy },
-    end:   { x: tcx, y: tcy }
+    start: {x: scx, y: scy},
+    end: {x: tcx, y: tcy}
   }
 })
 
 const allPoints = computed(() => {
-  const { start, end } = edgeEndpoints.value
-  if (waypoints.value.length > 0)    return [start, ...waypoints.value, end]
-  if (virtualWaypoints.value)        return [start, ...virtualWaypoints.value, end]
+  const {start, end} = edgeEndpoints.value
+  if (waypoints.value.length > 0) return [start, ...waypoints.value, end]
+  if (virtualWaypoints.value) return [start, ...virtualWaypoints.value, end]
   return [start, end]
 })
 
 const svgPoints = computed(() =>
-  allPoints.value.map(p => `${p.x},${p.y}`).join(' ')
+    allPoints.value.map(p => `${p.x},${p.y}`).join(' ')
 )
 
 // Arrowhead polygon. The tip sits exactly on the target border and the body
@@ -432,7 +434,7 @@ const svgPoints = computed(() =>
 const arrowPolygon = computed(() => {
   const pts = allPoints.value
   if (pts.length < 2) return null
-  const tip  = pts[pts.length - 1]
+  const tip = pts[pts.length - 1]
   const prev = pts[pts.length - 2]
   const dx = tip.x - prev.x
   const dy = tip.y - prev.y
@@ -440,10 +442,10 @@ const arrowPolygon = computed(() => {
   if (len < 1) return null
   const nx = dx / len
   const ny = dy / len
-  const size  = 10
+  const size = 10
   const theta = Math.PI / 5  // 36° half-angle
-  const cos   = Math.cos(theta)
-  const sin   = Math.sin(theta)
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
   const lx = tip.x - size * (nx * cos + ny * sin)
   const ly = tip.y - size * (ny * cos - nx * sin)
   const rx = tip.x - size * (nx * cos - ny * sin)
@@ -454,8 +456,8 @@ const arrowPolygon = computed(() => {
 const labelBgWidth = computed(() => {
   const nameWidth = (props.data?.label?.length ?? 4) * 7.5 + 12
   const propWidth = annotatedDisplayProps.value.length > 0
-    ? Math.max(...annotatedDisplayProps.value.map(p => p.name.length * 6.5 + 12))
-    : 0
+      ? Math.max(...annotatedDisplayProps.value.map(p => p.name.length * 6.5 + 12))
+      : 0
   return Math.max(nameWidth, propWidth)
 })
 
@@ -466,20 +468,20 @@ const labelBgHeight = computed(() => {
 
 // Badge placement lives in useEdgeLabel.js so its rules can be unit-tested.
 const labelSegment = computed(() =>
-  chooseLabelSegment(allPoints.value, labelBgWidth.value, isSelfLoop.value))
+    chooseLabelSegment(allPoints.value, labelBgWidth.value, isSelfLoop.value))
 
 const labelPos = computed(() => labelAnchor(
-  labelSegment.value,
-  props.data?.siblingIndex ?? 0,
-  props.data?.siblingCount ?? 1,
-  labelBgWidth.value))
+    labelSegment.value,
+    props.data?.siblingIndex ?? 0,
+    props.data?.siblingCount ?? 1,
+    labelBgWidth.value))
 
 // Exact segment angle clamped to (-90°, 90°] — text never appears upside-down
 const labelAngle = computed(() => {
   const seg = labelSegment.value
   if (!seg) return 0
   let angle = Math.atan2(seg.b.y - seg.a.y, seg.b.x - seg.a.x) * 180 / Math.PI
-  if (angle > 90)  angle -= 180
+  if (angle > 90) angle -= 180
   if (angle < -90) angle += 180
   return angle
 })
@@ -499,7 +501,7 @@ const segmentMidpoints = computed(() => {
 
 function insertAndDrag(segmentIndex, position, event) {
   const updated = [...waypoints.value]
-  updated.splice(segmentIndex, 0, { x: position.x, y: position.y })
+  updated.splice(segmentIndex, 0, {x: position.x, y: position.y})
   setWaypoints?.(props.id, updated)
   startWaypointDrag(segmentIndex, event)
 }
@@ -514,9 +516,9 @@ function startWaypointDrag(index, event) {
   event.preventDefault()
 
   function onMouseMove(e) {
-    const pos = screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
+    const pos = screenToFlowCoordinate({x: e.clientX, y: e.clientY})
     const updated = [...waypoints.value]
-    updated[index] = { x: pos.x, y: pos.y }
+    updated[index] = {x: pos.x, y: pos.y}
     setWaypoints?.(props.id, updated)
   }
 
@@ -560,7 +562,7 @@ function startLoopDrag(event) {
   function computeAndApply(e) {
     const geo = nodeGeometry.value
     if (!geo) return
-    const flowPos = screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
+    const flowPos = screenToFlowCoordinate({x: e.clientX, y: e.clientY})
     const side = nearestSide(geo.scx, geo.scy, flowPos.x, flowPos.y)
     const stackIndex = props.data?.selfLoopIndex ?? 0
     setWaypoints?.(props.id, loopWaypointsForSide(side, geo.scx, geo.scy, geo.sw, geo.sh, stackIndex))

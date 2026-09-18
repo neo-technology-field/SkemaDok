@@ -261,6 +261,10 @@ Enabled by default; `CollectCommand` exposes `--no-distinct-value-counts` to dis
 not covered — they are already collected from a `LIMIT 1000` sample, so any distinct count
 there is trivially bounded by the sample size.
 
+The seeder consumes these counts to reproduce per-property cardinality: an exact count cycles
+the generated values within the count, while a capped count or no count produces one value per
+node. See [seeding.md](seeding.md) for the generation rules.
+
 ### Authentication
 
 `CollectCommand` uses a picocli `@ArgGroup(exclusive = true)` to make the two

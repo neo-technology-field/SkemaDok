@@ -38,6 +38,71 @@ final class SeedPlanner {
         this.labelsByName = indexLabels(schema.getNodeLabels());
     }
 
+    @NonNull
+    static Map<String, RelationshipTypeInfo> getStringRelationshipTypeInfoMap(List<RelationshipTypeInfo> rels) {
+        var map = new HashMap<String, RelationshipTypeInfo>(rels.size() * 2);
+        for (var rel : rels) {
+            map.put(rel.getName(), rel);
+            if (rel.isParameterized() && rel.getInstances() != null) {
+                for (var instance : rel.getInstances()) {
+                    map.putIfAbsent(instance, rel);
+                }
+            }
+        }
+        return map;
+    }
+
+    /**
+     * Splits {@code total} across hosts in proportion to their scaled sizes. The final host
+     * absorbs any rounding residual so the per-host shares always sum to {@code total}.
+     */
+    private static Map<String, Long> splitProportionally(long total,
+                                                         Map<String, Long> hostScaled,
+                                                         long totalHostSize) {
+        var result = new LinkedHashMap<String, Long>();
+        long allocated = 0;
+        var hostList = new ArrayList<>(hostScaled.keySet());
+        for (var i = 0; i < hostList.size(); i++) {
+            var host = hostList.get(i);
+            var hostSize = hostScaled.get(host);
+            long share = (i == hostList.size() - 1)
+                    ? total - allocated
+                    : Math.round((double) total * hostSize / totalHostSize);
+            share = Math.min(share, hostSize);
+            share = Math.max(share, 0);
+            result.put(host, share);
+            allocated += share;
+        }
+        return result;
+    }
+
+    private static String representativeLabel(List<String> labels) {
+        if (labels == null || labels.isEmpty()) {
+            return null;
+        }
+        return labels.getFirst();
+    }
+
+    /**
+     * Sums the sizes of a list of half-open intervals {@code [low, high)}, returning the total
+     * number of {@code __seedId} values covered. Used to determine pool sizes for matrix
+     * partitioning and per-cell relationship count distribution.
+     */
+    private static long totalRangeSize(List<long[]> ranges) {
+        if (ranges == null) {
+            return 0L;
+        }
+        return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
+    }
+
+    private static Map<String, LabelInfo> indexLabels(List<LabelInfo> labels) {
+        var map = new LinkedHashMap<String, LabelInfo>(labels.size() * 2);
+        for (var label : labels) {
+            map.put(label.getName(), label);
+        }
+        return map;
+    }
+
     /**
      * Runs the full planning pipeline. Throws {@link IllegalStateException} via
      * {@link SchemaValidator} when the schema annotations are inconsistent — the caller is
@@ -141,23 +206,6 @@ final class SeedPlanner {
             return 0L;
         }
         return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
-    }
-
-    @NonNull
-    static Map<String, RelationshipTypeInfo> getStringRelationshipTypeInfoMap(List<RelationshipTypeInfo> rels) {
-        var map = new HashMap<String, RelationshipTypeInfo>(rels.size() * 2);
-        for (var rel : rels) {
-            map.put(rel.getName(), rel);
-            if (rel.isParameterized() && rel.getInstances() != null) {
-                for (var instance : rel.getInstances()) {
-                    map.putIfAbsent(instance, rel);
-                }
-            }
-        }
-        return map;
-    }
-
-    private record GroupKey(String logicalType, String startLabel, String endLabel) {
     }
 
     /**
@@ -321,30 +369,6 @@ final class SeedPlanner {
     }
 
     /**
-     * Splits {@code total} across hosts in proportion to their scaled sizes. The final host
-     * absorbs any rounding residual so the per-host shares always sum to {@code total}.
-     */
-    private static Map<String, Long> splitProportionally(long total,
-                                                         Map<String, Long> hostScaled,
-                                                         long totalHostSize) {
-        var result = new LinkedHashMap<String, Long>();
-        long allocated = 0;
-        var hostList = new ArrayList<>(hostScaled.keySet());
-        for (var i = 0; i < hostList.size(); i++) {
-            var host = hostList.get(i);
-            var hostSize = hostScaled.get(host);
-            long share = (i == hostList.size() - 1)
-                    ? total - allocated
-                    : Math.round((double) total * hostSize / totalHostSize);
-            share = Math.min(share, hostSize);
-            share = Math.max(share, 0);
-            result.put(host, share);
-            allocated += share;
-        }
-        return result;
-    }
-
-    /**
      * Walks every relationship type, unrolls parameterised groups into one {@link SeedPlan.RelPlan}
      * per instance, caps each plan at the available {@code startPool × endPool} capacity, and
      * records every skipped rel into {@link #skippedRels} with the reason so the breakdown can
@@ -407,30 +431,6 @@ final class SeedPlanner {
         }
     }
 
-    private static String representativeLabel(List<String> labels) {
-        if (labels == null || labels.isEmpty()) {
-            return null;
-        }
-        return labels.getFirst();
-    }
-
-    /**
-     * Sums the sizes of a list of half-open intervals {@code [low, high)}, returning the total
-     * number of {@code __seedId} values covered. Used to determine pool sizes for matrix
-     * partitioning and per-cell relationship count distribution.
-     */
-    private static long totalRangeSize(List<long[]> ranges) {
-        if (ranges == null) {
-            return 0L;
-        }
-        return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
-    }
-
-    private static Map<String, LabelInfo> indexLabels(List<LabelInfo> labels) {
-        var map = new LinkedHashMap<String, LabelInfo>(labels.size() * 2);
-        for (var label : labels) {
-            map.put(label.getName(), label);
-        }
-        return map;
+    private record GroupKey(String logicalType, String startLabel, String endLabel) {
     }
 }

@@ -28,33 +28,12 @@ import java.util.concurrent.Callable;
 public class CollectCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(CollectCommand.class);
-
+    private final ObjectMapper objectMapper;
     @Option(names = {"-a", "--uri"}, required = true,
             description = "Neo4j Bolt URI (e.g. bolt://localhost:7687 or neo4j+s://xxxxx.databases.neo4j.io)")
     private String uri;
-
     @ArgGroup(multiplicity = "1")
     private AuthOptions authOptions;
-
-    static class AuthOptions {
-        @ArgGroup(exclusive = false, multiplicity = "1")
-        BasicAuth basic;
-
-        @Option(names = {"--token"},
-                description = "Bearer token for SSO-enabled Neo4j instances. Obtain from Neo4j Browser "
-                        + "or your identity provider before running this command.")
-        String token;
-
-        static class BasicAuth {
-            @Option(names = {"-u", "--username"}, required = true, description = "Database username")
-            String username;
-
-            @Option(names = {"-p", "--password"}, required = true, description = "Database password",
-                    interactive = true, arity = "0..1")
-            char[] password;
-        }
-    }
-
     @Option(names = {"-d", "--database"}, defaultValue = "neo4j",
             description = "Target database name (default: ${DEFAULT-VALUE})")
     private String database;
@@ -80,8 +59,6 @@ public class CollectCommand implements Callable<Integer> {
             description = "Cap for the distinct-value-count query; properties with more distinct "
                     + "values than this are reported as capped rather than exact. (default: ${DEFAULT-VALUE})")
     private int distinctValueCap;
-
-    private final ObjectMapper objectMapper;
 
     public CollectCommand(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -115,6 +92,25 @@ public class CollectCommand implements Callable<Integer> {
         } catch (Exception e) {
             log.error("Collection failed: {}", e.getMessage());
             return 1;
+        }
+    }
+
+    static class AuthOptions {
+        @ArgGroup(exclusive = false, multiplicity = "1")
+        BasicAuth basic;
+
+        @Option(names = {"--token"},
+                description = "Bearer token for SSO-enabled Neo4j instances. Obtain from Neo4j Browser "
+                        + "or your identity provider before running this command.")
+        String token;
+
+        static class BasicAuth {
+            @Option(names = {"-u", "--username"}, required = true, description = "Database username")
+            String username;
+
+            @Option(names = {"-p", "--password"}, required = true, description = "Database password",
+                    interactive = true, arity = "0..1")
+            char[] password;
         }
     }
 }

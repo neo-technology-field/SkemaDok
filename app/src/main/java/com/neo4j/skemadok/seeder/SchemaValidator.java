@@ -31,6 +31,30 @@ final class SchemaValidator {
         this.labelsByName = labelsByName;
     }
 
+    private static String buildMessage(List<LabelInfo> orphanTags, List<String> hierarchyErrors) {
+        var sb = new StringBuilder("Schema annotations are incomplete — cannot seed:\n");
+        if (!orphanTags.isEmpty()) {
+            sb.append("  TAG labels missing taggedEntities:\n");
+            for (var tag : orphanTags) {
+                sb.append("    - ").append(tag.getName())
+                        .append(" (").append(tag.getNodeCount()).append(" nodes)");
+                var coLabels = tag.getCoLabels();
+                if (coLabels != null && !coLabels.isEmpty()) {
+                    sb.append("  co-labels=").append(coLabels);
+                }
+                sb.append("\n");
+            }
+        }
+        if (!hierarchyErrors.isEmpty()) {
+            sb.append("  HIERARCHY labels with broken extends chain:\n");
+            for (var error : hierarchyErrors) {
+                sb.append("    - ").append(error).append("\n");
+            }
+        }
+        sb.append("Either populate the missing annotations, or re-classify these labels.");
+        return sb.toString();
+    }
+
     /**
      * Throws {@link IllegalStateException} with a combined offender list if either hierarchy
      * chains or tag annotations are inconsistent. Silent on success.
@@ -95,29 +119,5 @@ final class SchemaValidator {
             }
             current = parent;
         }
-    }
-
-    private static String buildMessage(List<LabelInfo> orphanTags, List<String> hierarchyErrors) {
-        var sb = new StringBuilder("Schema annotations are incomplete — cannot seed:\n");
-        if (!orphanTags.isEmpty()) {
-            sb.append("  TAG labels missing taggedEntities:\n");
-            for (var tag : orphanTags) {
-                sb.append("    - ").append(tag.getName())
-                        .append(" (").append(tag.getNodeCount()).append(" nodes)");
-                var coLabels = tag.getCoLabels();
-                if (coLabels != null && !coLabels.isEmpty()) {
-                    sb.append("  co-labels=").append(coLabels);
-                }
-                sb.append("\n");
-            }
-        }
-        if (!hierarchyErrors.isEmpty()) {
-            sb.append("  HIERARCHY labels with broken extends chain:\n");
-            for (var error : hierarchyErrors) {
-                sb.append("    - ").append(error).append("\n");
-            }
-        }
-        sb.append("Either populate the missing annotations, or re-classify these labels.");
-        return sb.toString();
     }
 }

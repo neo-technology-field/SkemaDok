@@ -20,7 +20,7 @@ async function request(method, path, body) {
 }
 
 export const schemaApi = {
-  getSchema:   ()         => request('GET', '/schema'),
-  saveSchema:  (document) => request('PUT', '/schema', document),
-  getFilename: ()         => fetch('/api/schema/filename').then(r => r.ok ? r.text() : Promise.reject(new Error(`GET /schema/filename → ${r.status}`))),
+  getSchema: () => request('GET', '/schema'),
+  saveSchema: (document) => request('PUT', '/schema', document),
+  getFilename: () => fetch('/api/schema/filename').then(r => r.ok ? r.text() : Promise.reject(new Error(`GET /schema/filename → ${r.status}`))),
 }

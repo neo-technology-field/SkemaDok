@@ -5,4 +5,5 @@ package com.neo4j.skemadok.model;
  * The text is in format-native syntax (AsciiDoc, Markdown) or HTML depending
  * on the requested format — the frontend copies it directly to the clipboard.
  */
-public record SectionItem(String name, String text) {}
+public record SectionItem(String name, String text) {
+}

@@ -3,7 +3,10 @@ package com.neo4j.skemadok.bulk;
 import com.neo4j.skemadok.model.LabelInfo;
 import com.neo4j.skemadok.model.PropertyInfo;
 import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.seeder.*;
+import com.neo4j.skemadok.seeder.PlaceholderValueGenerator;
+import com.neo4j.skemadok.seeder.PropertyValueGenerator;
+import com.neo4j.skemadok.seeder.SeedPlan;
+import com.neo4j.skemadok.seeder.UniquenessConstraints;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
@@ -47,6 +50,19 @@ class NodeParquetWriter {
         for (var label : schema.getNodeLabels()) {
             labelIndex.put(label.getName(), label);
         }
+    }
+
+    private static MessageType buildSchema(List<PropertyColumn> propColumns) {
+        var fields = new ArrayList<Type>();
+        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
+                .named(":ID"));
+        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
+                .as(LogicalTypeAnnotation.stringType())
+                .named(":LABEL"));
+        for (var col : propColumns) {
+            fields.add(ParquetTypeMapper.optionalPropertyField(col.columnName(), col.property().types()));
+        }
+        return new MessageType("schema", fields);
     }
 
     List<ExportResult.WrittenFile> writeAll(Path nodesDir) throws IOException {
@@ -106,19 +122,6 @@ class NodeParquetWriter {
             }
         }
         return new ArrayList<>(propMap.values());
-    }
-
-    private static MessageType buildSchema(List<PropertyColumn> propColumns) {
-        var fields = new ArrayList<Type>();
-        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
-                .named(":ID"));
-        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
-                .as(LogicalTypeAnnotation.stringType())
-                .named(":LABEL"));
-        for (var col : propColumns) {
-            fields.add(ParquetTypeMapper.optionalPropertyField(col.columnName(), col.property().types()));
-        }
-        return new MessageType("schema", fields);
     }
 
     /**

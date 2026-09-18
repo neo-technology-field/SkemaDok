@@ -33,7 +33,7 @@ Person node 99 → __seedId = 99
 
 Every node also receives a synthetic `__Seed` label backed by a uniqueness constraint on
 `__seedId`. This creates one global index that covers every node regardless of its business
-labels. Random endpoint lookup is then an O(1) index seek against that single index:
+labels. Random endpoint lookup is then an O (1) index seek against that single index:
 
 ```cypher
 MATCH (n:__Seed {__seedId: 42})   -- single index seek, any label
@@ -41,7 +41,7 @@ MATCH (n:__Seed {__seedId: 42})   -- single index seek, any label
 
 The seeder samples random integers in Java (cheap), assembles them into batches, and sends one
 `UNWIND` statement to Neo4j per batch — thousands of relationships in a single round trip with
-O(1) cost per endpoint lookup.
+O (1) cost per endpoint lookup.
 
 Both `__Seed` and `__seedId` are removed at the end of the seed run. They are internal
 implementation details and leave no trace in the finished database.
@@ -149,6 +149,25 @@ partitions when a label has fewer nodes than MATRIX_N.
 | Cleanup             | Remove `__Seed` label and `__seedId` property from all nodes                          |
 | Schema indexes      | Replay schema indexes from the captured schema                                        |
 | Drop constraint     | Drop `__seed_node_id` uniqueness constraint                                           |
+
+---
+
+## Distinct-value-aware property generation
+
+The collector records, per scalar node property, a capped distinct-value count (`distinctValueCount`,
+`distinctValueCountCapped` on `PropertyInfo`). The seeder uses it to make non-unique property values
+match the source's cardinality:
+
+| `distinctValueCount`               | Non-unique value generated                                |
+|------------------------------------|-----------------------------------------------------------|
+| exact count `N` (`>= 1`, uncapped) | cycle `value_<index % N>` (numbers cycle the raw ordinal) |
+| capped (`>= 1000`)                 | one value per node, `value_<index>`                       |
+| `null` (not collected)             | one value per node, `value_<index>`                       |
+
+Unique properties (under a UNIQUENESS/KEY constraint) are unaffected — they still vary by `index`.
+Relationship and array-typed properties never carry a count, so they fall into the `null` row (array
+values are wrapped in a list). All values remain deterministic and synthetic; the seeder reproduces
+cardinality, not the source's actual values.
 
 ---
 

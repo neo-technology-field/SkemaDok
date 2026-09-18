@@ -35,6 +35,14 @@ class ImportInstructionsPrinter {
         this.renderer = renderer;
     }
 
+    private static void makeExecutable(Path script) {
+        try {
+            Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
+        } catch (Exception e) {
+            log.debug("Could not set executable bit on {}: {}", script.getFileName(), e.getMessage());
+        }
+    }
+
     void printAndWriteScripts() throws IOException {
         var absoluteOutput = outputDir.toAbsolutePath().normalize();
 
@@ -78,14 +86,6 @@ class ImportInstructionsPrinter {
                 result.relationshipFiles().size(), result.totalRelationshipRows(),
                 standaloneScript, dockerScript, result.schemaScript(),
                 database, absoluteOutput, absoluteOutput);
-    }
-
-    private static void makeExecutable(Path script) {
-        try {
-            Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
-        } catch (Exception e) {
-            log.debug("Could not set executable bit on {}: {}", script.getFileName(), e.getMessage());
-        }
     }
 
 }

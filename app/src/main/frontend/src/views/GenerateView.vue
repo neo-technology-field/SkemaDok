@@ -7,7 +7,7 @@
         <h2>Export Format</h2>
         <div class="format-options">
           <label v-for="fmt in formats" :key="fmt.id" class="format-option">
-            <RadioButton v-model="selectedFormat" :value="fmt.id" :inputId="fmt.id" />
+            <RadioButton v-model="selectedFormat" :inputId="fmt.id" :value="fmt.id"/>
             <span class="fmt-label">{{ fmt.label }}</span>
             <span class="fmt-hint">{{ fmt.hint }}</span>
           </label>
@@ -17,17 +17,19 @@
       <!-- Options -->
       <section class="panel options-panel">
         <label class="option-row">
-          <input type="checkbox" v-model="includeDataSource" class="option-checkbox" />
+          <input v-model="includeDataSource" class="option-checkbox" type="checkbox"/>
           <span class="option-label">Include data source</span>
-          <span class="option-hint">Adds a "Data source" column to property tables and shows entity source annotations</span>
+          <span
+              class="option-hint">Adds a "Data source" column to property tables and shows entity source annotations</span>
         </label>
         <label class="option-row">
-          <input type="checkbox" v-model="captureLight" class="option-checkbox" />
+          <input v-model="captureLight" class="option-checkbox" type="checkbox"/>
           <span class="option-label">Capture in light mode</span>
-          <span class="option-hint">Renders diagram images with a light background regardless of the current UI theme</span>
+          <span
+              class="option-hint">Renders diagram images with a light background regardless of the current UI theme</span>
         </label>
         <label class="option-row">
-          <input type="checkbox" v-model="includeCounts" class="option-checkbox" />
+          <input v-model="includeCounts" class="option-checkbox" type="checkbox"/>
           <span class="option-label">Include entity counts in images</span>
           <span class="option-hint">Shows the node count inside each label box in diagram images</span>
         </label>
@@ -36,10 +38,10 @@
       <!-- Download -->
       <section class="panel action-panel">
         <Button
-          :label="downloading ? downloadProgress : 'Download'"
-          :loading="downloading"
-          :disabled="!graphsReady || store.views.length === 0"
-          @click="downloadAll"
+            :disabled="!graphsReady || store.views.length === 0"
+            :label="downloading ? downloadProgress : 'Download'"
+            :loading="downloading"
+            @click="downloadAll"
         />
         <span v-if="!graphsReady && store.views.length > 0" class="hint-text">
           Preparing view renders…
@@ -65,7 +67,7 @@
               <div class="view-card-header">
                 <span class="section-name">{{ item.name }}</span>
                 <button class="copy-btn" @click="copyText(item.text, 'view-'+item.name)">
-                  {{ copiedKey === 'view-'+item.name ? 'Copied!' : copyLabel }}
+                  {{ copiedKey === 'view-' + item.name ? 'Copied!' : copyLabel }}
                 </button>
               </div>
 
@@ -73,25 +75,25 @@
               <div v-if="!isHtmlFormat && !isDocxFormat && hasLayout(item.name)" class="directive-row">
                 <code class="directive-text">{{ imageDirective(item.name) }}</code>
                 <button class="copy-btn" @click="copyText(imageDirective(item.name), 'dir-'+item.name)">
-                  {{ copiedKey === 'dir-'+item.name ? 'Copied!' : 'Copy directive' }}
+                  {{ copiedKey === 'dir-' + item.name ? 'Copied!' : 'Copy directive' }}
                 </button>
               </div>
 
               <!-- Image preview -->
               <div class="image-preview">
                 <template v-if="hasLayout(item.name)">
-                  <img v-if="capturedImages[item.name]" :src="capturedImages[item.name]"
-                       :alt="item.name" class="view-image" />
+                  <img v-if="capturedImages[item.name]" :alt="item.name"
+                       :src="capturedImages[item.name]" class="view-image"/>
                   <p v-else class="hint-text">Capturing…</p>
                 </template>
                 <p v-else class="hint-text">No layout saved — open in the canvas editor first.</p>
                 <button
-                  class="copy-btn"
-                  :disabled="!hasLayout(item.name) || !graphsReady"
-                  :title="hasLayout(item.name) ? 'Copy image to clipboard' : 'No layout saved — open in the canvas editor first'"
-                  @click="copyImage(item.name)"
+                    :disabled="!hasLayout(item.name) || !graphsReady"
+                    :title="hasLayout(item.name) ? 'Copy image to clipboard' : 'No layout saved — open in the canvas editor first'"
+                    class="copy-btn"
+                    @click="copyImage(item.name)"
                 >
-                  {{ copiedKey === 'img-'+item.name ? 'Copied!' : 'Copy image' }}
+                  {{ copiedKey === 'img-' + item.name ? 'Copied!' : 'Copy image' }}
                 </button>
               </div>
 
@@ -153,60 +155,66 @@
          Fixed position far left ensures Vue Flow's ResizeObserver fires. -->
     <div class="capture-area">
       <div
-        v-for="view in store.views"
-        :key="view.name"
-        class="capture-container"
-        :ref="el => { if (el) captureRefs[view.name] = el }"
+          v-for="view in store.views"
+          :key="view.name"
+          :ref="el => { if (el) captureRefs[view.name] = el }"
+          class="capture-container"
       >
-        <SchemaGraph :view="view" :show-counts="includeCounts" />
+        <SchemaGraph :show-counts="includeCounts" :view="view"/>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import Button from 'primevue/button'
 import RadioButton from 'primevue/radiobutton'
 import SchemaGraph from '../components/SchemaGraph.vue'
-import { useSchemaStore } from '../stores/schema.js'
-import { captureContainerAsPng } from '../utils/captureView.js'
+import {useSchemaStore} from '../stores/schema.js'
+import {captureContainerAsPng} from '../utils/captureView.js'
 
 const store = useSchemaStore()
 
-const selectedFormat    = ref('asciidoc')
+const selectedFormat = ref('asciidoc')
 const includeDataSource = ref(true)
-const captureLight      = ref(true)
-const includeCounts     = ref(true)
-const preview           = ref(null)
-const loadingPreview    = ref(false)
-const downloading       = ref(false)
-const downloadProgress  = ref('')
-const captureRefs       = ref({})
-const graphsReady       = ref(false)
-const copiedKey         = ref(null)
-const capturedImages    = ref({})
-const capturingImages   = ref(false)
+const captureLight = ref(true)
+const includeCounts = ref(true)
+const preview = ref(null)
+const loadingPreview = ref(false)
+const downloading = ref(false)
+const downloadProgress = ref('')
+const captureRefs = ref({})
+const graphsReady = ref(false)
+const copiedKey = ref(null)
+const capturedImages = ref({})
+const capturingImages = ref(false)
 
 const formats = [
-  { id: 'asciidoc', label: 'AsciiDoc', hint: 'Renders with Asciidoctor; converts to HTML or PDF' },
-  { id: 'markdown', label: 'Markdown', hint: 'GitHub-flavoured; paste into Confluence, Notion, etc.' },
-  { id: 'html',     label: 'HTML',     hint: 'Self-contained file; open in browser or import into Google Docs' },
-  { id: 'docx',     label: 'DOCX',     hint: 'Microsoft Word / Google Docs — import or paste sections directly' },
+  {id: 'asciidoc', label: 'AsciiDoc', hint: 'Renders with Asciidoctor; converts to HTML or PDF'},
+  {id: 'markdown', label: 'Markdown', hint: 'GitHub-flavoured; paste into Confluence, Notion, etc.'},
+  {id: 'html', label: 'HTML', hint: 'Self-contained file; open in browser or import into Google Docs'},
+  {id: 'docx', label: 'DOCX', hint: 'Microsoft Word / Google Docs — import or paste sections directly'},
 ]
 
 const isHtmlFormat = computed(() => selectedFormat.value === 'html')
 const isDocxFormat = computed(() => selectedFormat.value === 'docx')
-const copyLabel    = computed(() => isDocxFormat.value ? 'Copy (HTML)' : 'Copy')
+const copyLabel = computed(() => isDocxFormat.value ? 'Copy (HTML)' : 'Copy')
 
-watch([selectedFormat, includeDataSource], loadPreview, { immediate: true })
+watch([selectedFormat, includeDataSource], loadPreview, {immediate: true})
 
-watch(graphsReady, ready => { if (ready) captureAllImages() })
-watch([captureLight, includeCounts], () => { if (graphsReady.value) captureAllImages() })
+watch(graphsReady, ready => {
+  if (ready) captureAllImages()
+})
+watch([captureLight, includeCounts], () => {
+  if (graphsReady.value) captureAllImages()
+})
 
 onMounted(() => {
   document.documentElement.classList.add('page-scrollable')
-  setTimeout(() => { graphsReady.value = true }, 1500)
+  setTimeout(() => {
+    graphsReady.value = true
+  }, 1500)
 })
 
 onUnmounted(() => {
@@ -221,9 +229,9 @@ async function loadPreview() {
   preview.value = null
   try {
     const res = await fetch('/api/generate/preview', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
         format: selectedFormat.value,
         includeDataSource: includeDataSource.value,
       }),
@@ -239,16 +247,16 @@ async function loadPreview() {
 
 function sanitizeFileName(name) {
   return name.toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
 }
 
 function imageDirective(viewName) {
   const slug = sanitizeFileName(viewName)
   const path = `views/${slug}.png`
   return selectedFormat.value === 'asciidoc'
-    ? `image::${path}[${viewName}]`
-    : `![${viewName}](${path})`
+      ? `image::${path}[${viewName}]`
+      : `![${viewName}](${path})`
 }
 
 async function captureAllImages() {
@@ -273,7 +281,7 @@ async function copyText(text, key) {
   try {
     if (isDocxFormat.value) {
       await navigator.clipboard.write([
-        new ClipboardItem({ 'text/html': new Blob([text], { type: 'text/html' }) }),
+        new ClipboardItem({'text/html': new Blob([text], {type: 'text/html'})}),
       ])
     } else {
       await navigator.clipboard.writeText(text)
@@ -288,11 +296,11 @@ async function copyImage(viewName) {
   const el = captureRefs.value[viewName]
   if (!el) return
   try {
-    const theme   = captureLight.value ? 'light' : 'dark'
+    const theme = captureLight.value ? 'light' : 'dark'
     const dataUrl = await captureContainerAsPng(el, theme)
-    const res     = await fetch(dataUrl)
-    const blob    = await res.blob()
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    const res = await fetch(dataUrl)
+    const blob = await res.blob()
+    await navigator.clipboard.write([new ClipboardItem({'image/png': blob})])
     showCopied('img-' + viewName)
   } catch (e) {
     console.error('Image copy failed:', e)
@@ -301,7 +309,9 @@ async function copyImage(viewName) {
 
 function showCopied(key) {
   copiedKey.value = key
-  setTimeout(() => { copiedKey.value = null }, 1500)
+  setTimeout(() => {
+    copiedKey.value = null
+  }, 1500)
 }
 
 async function downloadAll() {
@@ -309,7 +319,7 @@ async function downloadAll() {
   if (store.dirty) {
     await store.saveSchema()
   }
-  const viewImages  = {}
+  const viewImages = {}
   try {
     const theme = captureLight.value ? 'light' : 'dark'
     for (const view of store.views) {
@@ -322,9 +332,9 @@ async function downloadAll() {
 
     downloadProgress.value = 'Assembling…'
     const res = await fetch('/api/generate/download', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
         format: selectedFormat.value,
         viewImages,
         includeDataSource: includeDataSource.value,
@@ -332,14 +342,14 @@ async function downloadAll() {
     })
     if (!res.ok) throw new Error('Download failed: ' + res.status)
 
-    const blob        = await res.blob()
-    const url         = URL.createObjectURL(blob)
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
     const disposition = res.headers.get('Content-Disposition') ?? ''
-    const match       = disposition.match(/filename="(.+)"/)
-    const filename    = match ? match[1] : 'schema-doc'
+    const match = disposition.match(/filename="(.+)"/)
+    const filename = match ? match[1] : 'schema-doc'
 
-    const a  = document.createElement('a')
-    a.href   = url
+    const a = document.createElement('a')
+    a.href = url
     a.download = filename
     a.click()
     URL.revokeObjectURL(url)
@@ -347,7 +357,7 @@ async function downloadAll() {
   } catch (e) {
     console.error('Download error:', e)
   } finally {
-    downloading.value      = false
+    downloading.value = false
     downloadProgress.value = ''
   }
 }

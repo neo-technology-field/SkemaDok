@@ -2,25 +2,25 @@
   <div class="views-layout">
 
     <ViewListPanel
-      :active-view="activeView"
-      @select="selectView"
-      @deleted="activeView = store.views[0] ?? null"
+        :active-view="activeView"
+        @deleted="activeView = store.views[0] ?? null"
+        @select="selectView"
     />
 
-    <EntityPicker :active-view="activeView" @label-added="onLabelAddedFromPicker" />
+    <EntityPicker :active-view="activeView" @label-added="onLabelAddedFromPicker"/>
 
     <div
-      class="canvas-area"
-      @dragover.prevent
-      @drop="onCanvasDrop"
+        class="canvas-area"
+        @drop="onCanvasDrop"
+        @dragover.prevent
     >
       <SchemaGraph
-        v-if="activeView"
-        ref="graphRef"
-        :key="activeView.name"
-        :view="activeView"
-        @select="onEntitySelect"
-        @multi-select="onMultiSelect"
+          v-if="activeView"
+          :key="activeView.name"
+          ref="graphRef"
+          :view="activeView"
+          @select="onEntitySelect"
+          @multi-select="onMultiSelect"
       />
       <div v-if="!activeView" class="canvas-hint">
         <span v-if="store.views.length === 0">Use the <strong>+</strong> button to create a view, then drag labels onto the canvas.</span>
@@ -38,37 +38,37 @@
       </div>
       <div class="section-label">Colour</div>
       <div class="colour-palette">
-        <button class="palette-clear" title="No colour" @click="applyBulkColour(null)" />
+        <button class="palette-clear" title="No colour" @click="applyBulkColour(null)"/>
         <button
-          v-for="c in COLOR_PALETTE"
-          :key="c"
-          class="palette-swatch"
-          :style="{ background: c }"
-          @click="applyBulkColour(c)"
+            v-for="c in COLOR_PALETTE"
+            :key="c"
+            :style="{ background: c }"
+            class="palette-swatch"
+            @click="applyBulkColour(c)"
         />
         <label class="palette-custom" title="Custom colour">
-          <input type="color" value="#888888" @change="applyBulkColour($event.target.value)" />
+          <input type="color" value="#888888" @change="applyBulkColour($event.target.value)"/>
         </label>
       </div>
     </aside>
 
     <AnnotationPanel
-      v-else-if="selectedEntity"
-      :entity="selectedEntity"
-      :is-label="selectedIsLabel"
-      :reset-routing="relName => graphRef?.clearRelWaypoints(relName)"
-      @close="selectedEntity = null"
+        v-else-if="selectedEntity"
+        :entity="selectedEntity"
+        :is-label="selectedIsLabel"
+        :reset-routing="relName => graphRef?.clearRelWaypoints(relName)"
+        @close="selectedEntity = null"
     />
 
   </div>
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { useSchemaStore } from '../stores/schema.js'
-import ViewListPanel  from '../components/ViewListPanel.vue'
-import EntityPicker   from '../components/EntityPicker.vue'
-import SchemaGraph    from '../components/SchemaGraph.vue'
+import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {useSchemaStore} from '../stores/schema.js'
+import ViewListPanel from '../components/ViewListPanel.vue'
+import EntityPicker from '../components/EntityPicker.vue'
+import SchemaGraph from '../components/SchemaGraph.vue'
 import AnnotationPanel from '../components/AnnotationPanel.vue'
 
 const store = useSchemaStore()
@@ -79,11 +79,11 @@ const COLOR_PALETTE = [
   '#1e4a6b', '#4a3d6b',
 ]
 
-const activeView         = ref(store.views[0] ?? null)
-const selectedEntity     = ref(null)
-const selectedIsLabel    = ref(true)
+const activeView = ref(store.views[0] ?? null)
+const selectedEntity = ref(null)
+const selectedIsLabel = ref(true)
 const selectedLabelNames = ref([])
-const graphRef           = ref(null)
+const graphRef = ref(null)
 
 // Re-sync reactive references when the store document is replaced (e.g. after Restore).
 watch(() => store.document, () => {
@@ -93,14 +93,14 @@ watch(() => store.document, () => {
   if (selectedEntity.value) {
     const name = selectedEntity.value.name
     selectedEntity.value = selectedIsLabel.value
-      ? (store.labels.find(l => l.name === name) ?? null)
-      : (store.relationshipTypes.find(r => r.name === name) ?? null)
+        ? (store.labels.find(l => l.name === name) ?? null)
+        : (store.relationshipTypes.find(r => r.name === name) ?? null)
   }
 })
 
 function selectView(view) {
-  activeView.value         = view
-  selectedEntity.value     = null
+  activeView.value = view
+  selectedEntity.value = null
   selectedLabelNames.value = []
 }
 
@@ -110,7 +110,7 @@ function onEntitySelect(selection) {
     return
   }
   selectedLabelNames.value = []
-  selectedEntity.value  = selection.entity
+  selectedEntity.value = selection.entity
   selectedIsLabel.value = selection.isLabel
 }
 
@@ -136,7 +136,7 @@ function onLabelAddedFromPicker(labelName) {
   graphRef.value?.afterLabelAdded(labelName)
   const label = store.labels.find(l => l.name === labelName)
   if (label) {
-    selectedEntity.value  = label
+    selectedEntity.value = label
     selectedIsLabel.value = true
     nextTick(() => graphRef.value?.selectNode(labelName))
   }
@@ -154,7 +154,7 @@ function onCanvasDrop(event) {
       store.markEdited()
       const label = store.labels.find(l => l.name === name)
       if (label) {
-        selectedEntity.value  = label
+        selectedEntity.value = label
         selectedIsLabel.value = true
         nextTick(() => graphRef.value?.selectNode(name))
       }

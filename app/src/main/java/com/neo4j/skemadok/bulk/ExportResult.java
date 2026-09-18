@@ -11,14 +11,17 @@ public record ExportResult(
         List<WrittenFile> relationshipFiles,
         Path schemaScript
 ) {
-    /** A single Parquet file that was written during export. */
-    public record WrittenFile(Path path, long rowCount) {}
-
     public long totalNodeRows() {
         return nodeFiles.stream().mapToLong(WrittenFile::rowCount).sum();
     }
 
     public long totalRelationshipRows() {
         return relationshipFiles.stream().mapToLong(WrittenFile::rowCount).sum();
+    }
+
+    /**
+     * A single Parquet file that was written during export.
+     */
+    public record WrittenFile(Path path, long rowCount) {
     }
 }

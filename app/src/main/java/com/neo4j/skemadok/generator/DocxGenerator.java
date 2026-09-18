@@ -26,22 +26,70 @@ import java.util.Map;
 @Component
 public class DocxGenerator extends AbstractDocumentGenerator {
 
+    private static final String W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    /**
+     * Complete minimal styles XML for the document. addStyle() / CTStyle.Factory.parse()
+     * double-wrap the element, so we parse the whole &lt;w:styles&gt; block and replace
+     * the document's styles part in one call via setStyles().
+     * basedOn + qFormat are required for LibreOffice and Google Docs to recognise headings.
+     */
+    private static final String STYLES_XML =
+            "<w:styles xmlns:w=\"" + W + "\">" +
+                    "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\">" +
+                    "<w:name w:val=\"Normal\"/>" +
+                    "</w:style>" +
+                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\">" +
+                    "<w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
+                    "<w:pPr><w:spacing w:before=\"480\"/></w:pPr>" +
+                    "<w:rPr><w:b/><w:sz w:val=\"48\"/><w:szCs w:val=\"48\"/></w:rPr>" +
+                    "</w:style>" +
+                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\">" +
+                    "<w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
+                    "<w:pPr><w:spacing w:before=\"360\"/></w:pPr>" +
+                    "<w:rPr><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>" +
+                    "</w:style>" +
+                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\">" +
+                    "<w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
+                    "<w:pPr><w:spacing w:before=\"240\"/></w:pPr>" +
+                    "<w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>" +
+                    "</w:style>" +
+                    "</w:styles>";
+
+    private static void initHeadingStyles(XWPFDocument document) {
+        try {
+            XWPFStyles styles = document.getStyles() != null ? document.getStyles() : document.createStyles();
+            // setLoadReplaceDocumentElement(null) mirrors what POI does in onDocumentRead():
+            // it strips the <w:styles> root so CTStyles holds only the children.
+            // commit() then re-adds the <w:styles> wrapper via setSaveSyntheticDocumentElement.
+            // Without this, parsing produces CTStyles whose content IS <w:styles>, and commit()
+            // wraps it again → <w:styles><w:styles>…</w:styles></w:styles>.
+            XmlOptions parseOpts = new XmlOptions().setLoadReplaceDocumentElement(null);
+            styles.setStyles(CTStyles.Factory.parse(STYLES_XML, parseOpts));
+        } catch (XmlException e) {
+            throw new IllegalStateException("Failed to init heading styles", e);
+        }
+    }
+
+    // ---- Preview (HTML for clipboard) --------------------------------------
+
     @Override
     public String getFormat() {
         return "docx";
     }
+
+    // ---- Download (DOCX file) ----------------------------------------------
 
     @Override
     public String getFileExtension() {
         return "docx";
     }
 
+    // ---- DOCX block builders -----------------------------------------------
+
     @Override
     public String getContentType() {
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     }
-
-    // ---- Preview (HTML for clipboard) --------------------------------------
 
     /**
      * Overrides the default preview to return HTML snippets rather than format-native text,
@@ -59,8 +107,6 @@ public class DocxGenerator extends AbstractDocumentGenerator {
 
         return getPreviewResponse(doc, options, labelMembership, relMembership, views);
     }
-
-    // ---- Download (DOCX file) ----------------------------------------------
 
     @Override
     public Path generateForDownload(SchemaDocument doc, Map<String, byte[]> viewImages,
@@ -115,8 +161,6 @@ public class DocxGenerator extends AbstractDocumentGenerator {
         }
     }
 
-    // ---- DOCX block builders -----------------------------------------------
-
     private void appendLabelDocx(XWPFDocument document, LabelInfo label,
                                  List<String> viewNames, GenerateOptions options) {
         addHeading(document, label.getName(), 3);
@@ -164,6 +208,8 @@ public class DocxGenerator extends AbstractDocumentGenerator {
                 .toList();
         addTable(document, headers, rows);
     }
+
+    // ---- POI helpers -------------------------------------------------------
 
     private void addRelParagraph(XWPFDocument document,
                                  GenerateOptions options,
@@ -230,53 +276,6 @@ public class DocxGenerator extends AbstractDocumentGenerator {
                 })
                 .toList();
         addTable(document, headers, rows);
-    }
-
-    // ---- POI helpers -------------------------------------------------------
-
-    private static final String W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-    /**
-     * Complete minimal styles XML for the document. addStyle() / CTStyle.Factory.parse()
-     * double-wrap the element, so we parse the whole &lt;w:styles&gt; block and replace
-     * the document's styles part in one call via setStyles().
-     * basedOn + qFormat are required for LibreOffice and Google Docs to recognise headings.
-     */
-    private static final String STYLES_XML =
-            "<w:styles xmlns:w=\"" + W + "\">" +
-                    "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\">" +
-                    "<w:name w:val=\"Normal\"/>" +
-                    "</w:style>" +
-                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\">" +
-                    "<w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
-                    "<w:pPr><w:spacing w:before=\"480\"/></w:pPr>" +
-                    "<w:rPr><w:b/><w:sz w:val=\"48\"/><w:szCs w:val=\"48\"/></w:rPr>" +
-                    "</w:style>" +
-                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\">" +
-                    "<w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
-                    "<w:pPr><w:spacing w:before=\"360\"/></w:pPr>" +
-                    "<w:rPr><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>" +
-                    "</w:style>" +
-                    "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\">" +
-                    "<w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/>" +
-                    "<w:pPr><w:spacing w:before=\"240\"/></w:pPr>" +
-                    "<w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>" +
-                    "</w:style>" +
-                    "</w:styles>";
-
-    private static void initHeadingStyles(XWPFDocument document) {
-        try {
-            XWPFStyles styles = document.getStyles() != null ? document.getStyles() : document.createStyles();
-            // setLoadReplaceDocumentElement(null) mirrors what POI does in onDocumentRead():
-            // it strips the <w:styles> root so CTStyles holds only the children.
-            // commit() then re-adds the <w:styles> wrapper via setSaveSyntheticDocumentElement.
-            // Without this, parsing produces CTStyles whose content IS <w:styles>, and commit()
-            // wraps it again → <w:styles><w:styles>…</w:styles></w:styles>.
-            XmlOptions parseOpts = new XmlOptions().setLoadReplaceDocumentElement(null);
-            styles.setStyles(CTStyles.Factory.parse(STYLES_XML, parseOpts));
-        } catch (XmlException e) {
-            throw new IllegalStateException("Failed to init heading styles", e);
-        }
     }
 
     private void addHeading(XWPFDocument document, String text, int level) {

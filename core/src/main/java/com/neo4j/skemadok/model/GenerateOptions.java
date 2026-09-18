@@ -6,7 +6,9 @@ package com.neo4j.skemadok.model;
  */
 public record GenerateOptions(boolean includeDataSource) {
 
-    /** All optional sections enabled — used by the CLI path which has no interactive toggles. */
+    /**
+     * All optional sections enabled — used by the CLI path which has no interactive toggles.
+     */
     public static GenerateOptions defaults() {
         return new GenerateOptions(true);
     }

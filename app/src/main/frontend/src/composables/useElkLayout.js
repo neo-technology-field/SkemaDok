@@ -5,21 +5,21 @@ const elk = new ELK()
 // Algorithms that place nodes without routing. Routing is done afterwards by
 // useOrthogonalRouter, so ELK must not spend time on routes that get discarded.
 const POSITION_ONLY_OPTIONS = {
-    force: {
-        'elk.algorithm': 'force',
-        'elk.force.iterations': '200',
-        'elk.edgeRouting': 'NONE',
-    },
-    stress: {
-        'elk.algorithm': 'stress',
-        'elk.stress.desiredEdgeLength': '300',
-        'elk.edgeRouting': 'NONE',
-    },
-    tree: {
-        'elk.algorithm': 'mrtree',
-        'elk.mrtree.searchOrder': 'DFS',
-        'elk.edgeRouting': 'NONE',
-    },
+  force: {
+    'elk.algorithm': 'force',
+    'elk.force.iterations': '200',
+    'elk.edgeRouting': 'NONE',
+  },
+  stress: {
+    'elk.algorithm': 'stress',
+    'elk.stress.desiredEdgeLength': '300',
+    'elk.edgeRouting': 'NONE',
+  },
+  tree: {
+    'elk.algorithm': 'mrtree',
+    'elk.mrtree.searchOrder': 'DFS',
+    'elk.edgeRouting': 'NONE',
+  },
 }
 
 // Layered layout with orthogonal routing. The spacing values carry the whole
@@ -33,43 +33,43 @@ const POSITION_ONLY_OPTIONS = {
 // - edgeEdgeBetweenLayers governs the inter-layer vertical runs, which is where
 //   parallel edges are actually seen as parallel.
 const LAYERED_OPTIONS = {
-    'elk.algorithm': 'layered',
-    'elk.edgeRouting': 'ORTHOGONAL',
+  'elk.algorithm': 'layered',
+  'elk.edgeRouting': 'ORTHOGONAL',
 
-    'elk.layered.layering.strategy': 'NETWORK_SIMPLEX',
-    'elk.layered.cycleBreaking.strategy': 'GREEDY',
-    'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-    'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-    'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
-    'elk.layered.thoroughness': '10',
+  'elk.layered.layering.strategy': 'NETWORK_SIMPLEX',
+  'elk.layered.cycleBreaking.strategy': 'GREEDY',
+  'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+  'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+  'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
+  'elk.layered.thoroughness': '10',
 
-    'elk.spacing.nodeNode': '40',
-    'elk.spacing.edgeEdge': '24',
-    'elk.layered.spacing.edgeEdgeBetweenLayers': '24',
-    'elk.spacing.edgeNode': '20',
-    'elk.layered.spacing.edgeNodeBetweenLayers': '28',
-    'elk.spacing.portPort': '16',
-    'elk.portAlignment.default': 'DISTRIBUTED',
-    'elk.spacing.componentComponent': '80',
-    'elk.separateConnectedComponents': 'true',
+  'elk.spacing.nodeNode': '40',
+  'elk.spacing.edgeEdge': '24',
+  'elk.layered.spacing.edgeEdgeBetweenLayers': '24',
+  'elk.spacing.edgeNode': '20',
+  'elk.layered.spacing.edgeNodeBetweenLayers': '28',
+  'elk.spacing.portPort': '16',
+  'elk.portAlignment.default': 'DISTRIBUTED',
+  'elk.spacing.componentComponent': '80',
+  'elk.separateConnectedComponents': 'true',
 }
 
-const DEFAULT_WIDTH  = 220
+const DEFAULT_WIDTH = 220
 const DEFAULT_HEIGHT = 80
-const MIN_LAYER_GAP  = 160
+const MIN_LAYER_GAP = 160
 const MIN_NODE_SPACING = 80
 
 // Mirrors PolylineEdge's labelBgWidth so the layer gap can accommodate the badge.
 function badgeWidth(label) {
-    return (label?.length ?? 4) * 7.5 + 12
+  return (label?.length ?? 4) * 7.5 + 12
 }
 
 function layerGapFor(edges) {
-    return Math.max(MIN_LAYER_GAP, Math.round(widestBadge(edges) + 60))
+  return Math.max(MIN_LAYER_GAP, Math.round(widestBadge(edges) + 60))
 }
 
 function widestBadge(edges) {
-    return edges.reduce((max, e) => Math.max(max, badgeWidth(e.label)), 0)
+  return edges.reduce((max, e) => Math.max(max, badgeWidth(e.label)), 0)
 }
 
 /**
@@ -81,7 +81,7 @@ function widestBadge(edges) {
  * tree layouts. The spacing therefore has to hold the widest badge.
  */
 function nodeSpacingFor(edges) {
-    return Math.max(MIN_NODE_SPACING, Math.round(widestBadge(edges) + 60))
+  return Math.max(MIN_NODE_SPACING, Math.round(widestBadge(edges) + 60))
 }
 
 /**
@@ -89,17 +89,17 @@ function nodeSpacingFor(edges) {
  * direction, targets are entered from the near side.
  */
 function portSides(direction) {
-    return direction === 'DOWN'
-        ? { source: 'SOUTH', target: 'NORTH' }
-        : { source: 'EAST',  target: 'WEST'  }
+  return direction === 'DOWN'
+    ? {source: 'SOUTH', target: 'NORTH'}
+    : {source: 'EAST', target: 'WEST'}
 }
 
 function sourcePortId(edgeId) {
-    return `${edgeId}::s`
+  return `${edgeId}::s`
 }
 
 function targetPortId(edgeId) {
-    return `${edgeId}::t`
+  return `${edgeId}::t`
 }
 
 /**
@@ -113,41 +113,41 @@ function targetPortId(edgeId) {
  * want ELK to make. Supplying elk.port.index would take it back.
  */
 function buildChildren(nodes, edges, dimensions, direction) {
-    const sides = portSides(direction)
-    const portsByNode = new Map()
+  const sides = portSides(direction)
+  const portsByNode = new Map()
 
-    if (sides) {
-        for (const edge of edges) {
-            if (!portsByNode.has(edge.source)) portsByNode.set(edge.source, [])
-            if (!portsByNode.has(edge.target)) portsByNode.set(edge.target, [])
-            portsByNode.get(edge.source).push({
-                id: sourcePortId(edge.id),
-                width: 1,
-                height: 1,
-                layoutOptions: { 'elk.port.side': sides.source },
-            })
-            portsByNode.get(edge.target).push({
-                id: targetPortId(edge.id),
-                width: 1,
-                height: 1,
-                layoutOptions: { 'elk.port.side': sides.target },
-            })
-        }
+  if (sides) {
+    for (const edge of edges) {
+      if (!portsByNode.has(edge.source)) portsByNode.set(edge.source, [])
+      if (!portsByNode.has(edge.target)) portsByNode.set(edge.target, [])
+      portsByNode.get(edge.source).push({
+        id: sourcePortId(edge.id),
+        width: 1,
+        height: 1,
+        layoutOptions: {'elk.port.side': sides.source},
+      })
+      portsByNode.get(edge.target).push({
+        id: targetPortId(edge.id),
+        width: 1,
+        height: 1,
+        layoutOptions: {'elk.port.side': sides.target},
+      })
     }
+  }
 
-    return nodes.map(node => {
-        const child = {
-            id:     node.id,
-            width:  dimensions[node.id]?.width  ?? DEFAULT_WIDTH,
-            height: dimensions[node.id]?.height ?? DEFAULT_HEIGHT,
-        }
-        const ports = portsByNode.get(node.id)
-        if (ports?.length) {
-            child.ports = ports
-            child.layoutOptions = { 'elk.portConstraints': 'FIXED_SIDE' }
-        }
-        return child
-    })
+  return nodes.map(node => {
+    const child = {
+      id: node.id,
+      width: dimensions[node.id]?.width ?? DEFAULT_WIDTH,
+      height: dimensions[node.id]?.height ?? DEFAULT_HEIGHT,
+    }
+    const ports = portsByNode.get(node.id)
+    if (ports?.length) {
+      child.ports = ports
+      child.layoutOptions = {'elk.portConstraints': 'FIXED_SIDE'}
+    }
+    return child
+  })
 }
 
 /**
@@ -175,37 +175,37 @@ function buildChildren(nodes, edges, dimensions, direction) {
  * @returns {Promise<{nodes: Object<string, {x: number, y: number}>}>}
  */
 export async function computeElkLayout(nodes, edges, dimensions, algorithm = 'force', options = {}) {
-    const isLayered = algorithm === 'layered'
-    const direction = options.direction === 'TB' ? 'DOWN' : 'RIGHT'
-    const routable  = edges.filter(e => e.source !== e.target)
+  const isLayered = algorithm === 'layered'
+  const direction = options.direction === 'TB' ? 'DOWN' : 'RIGHT'
+  const routable = edges.filter(e => e.source !== e.target)
 
-    const layoutOptions = isLayered
-        ? {
-            ...LAYERED_OPTIONS,
-            'elk.direction': direction,
-            'elk.layered.spacing.nodeNodeBetweenLayers': String(layerGapFor(routable)),
-        }
-        : {
-            'elk.spacing.nodeNode': String(nodeSpacingFor(routable)),
-            ...(POSITION_ONLY_OPTIONS[algorithm] ?? POSITION_ONLY_OPTIONS.force),
-        }
-
-    const elkGraph = {
-        id: 'root',
-        layoutOptions,
-        children: isLayered
-            ? buildChildren(nodes, routable, dimensions, direction)
-            : buildChildren(nodes, [], dimensions, null),
-        edges: routable.map(e => (isLayered
-            ? { id: e.id, sources: [sourcePortId(e.id)], targets: [targetPortId(e.id)] }
-            : { id: e.id, sources: [e.source], targets: [e.target] })),
+  const layoutOptions = isLayered
+    ? {
+      ...LAYERED_OPTIONS,
+      'elk.direction': direction,
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(layerGapFor(routable)),
+    }
+    : {
+      'elk.spacing.nodeNode': String(nodeSpacingFor(routable)),
+      ...(POSITION_ONLY_OPTIONS[algorithm] ?? POSITION_ONLY_OPTIONS.force),
     }
 
-    const result = await elk.layout(elkGraph)
+  const elkGraph = {
+    id: 'root',
+    layoutOptions,
+    children: isLayered
+      ? buildChildren(nodes, routable, dimensions, direction)
+      : buildChildren(nodes, [], dimensions, null),
+    edges: routable.map(e => (isLayered
+      ? {id: e.id, sources: [sourcePortId(e.id)], targets: [targetPortId(e.id)]}
+      : {id: e.id, sources: [e.source], targets: [e.target]})),
+  }
 
-    const resultNodes = {}
-    for (const child of result.children ?? []) {
-        resultNodes[child.id] = { x: Math.round(child.x), y: Math.round(child.y) }
-    }
-    return { nodes: resultNodes }
+  const result = await elk.layout(elkGraph)
+
+  const resultNodes = {}
+  for (const child of result.children ?? []) {
+    resultNodes[child.id] = {x: Math.round(child.x), y: Math.round(child.y)}
+  }
+  return {nodes: resultNodes}
 }

@@ -30,12 +30,16 @@ public record PropertyInfo(
         }
     }
 
-    /** Structural constructor — annotation and distinct-value-count fields default to unset. */
+    /**
+     * Structural constructor — annotation and distinct-value-count fields default to unset.
+     */
     public PropertyInfo(String name, List<String> types, boolean nullable) {
         this(name, types, nullable, null, false, "", "");
     }
 
-    /** Structural + annotation constructor — distinct-value-count fields default to unset. */
+    /**
+     * Structural + annotation constructor — distinct-value-count fields default to unset.
+     */
     public PropertyInfo(String name, List<String> types, boolean nullable, String description, String dataSource) {
         this(name, types, nullable, null, false, description, dataSource);
     }

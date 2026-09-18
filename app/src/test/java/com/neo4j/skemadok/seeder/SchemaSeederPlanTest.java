@@ -1,30 +1,73 @@
 package com.neo4j.skemadok.seeder;
 
-import com.neo4j.skemadok.model.Connection;
-import com.neo4j.skemadok.model.ConstraintInfo;
-import com.neo4j.skemadok.model.IndexInfo;
-import com.neo4j.skemadok.model.LabelInfo;
-import com.neo4j.skemadok.model.LabelRole;
-import com.neo4j.skemadok.model.RelationshipTypeInfo;
-import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.model.TypeParameter;
+import com.neo4j.skemadok.model.*;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class SchemaSeederPlanTest {
 
     private final SchemaSeeder seeder = new SchemaSeeder();
 
     // ---------- scale math (ENTITY-only schemas) ----------
+
+    private static SchemaDocument newDoc() {
+        return new SchemaDocument("bolt://localhost:7687", "neo4j", "5.26.0", null);
+    }
+
+    private static LabelInfo entity(String name, long count) {
+        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
+        l.setRole(LabelRole.ENTITY);
+        return l;
+    }
+
+    private static LabelInfo hierarchy(String name, String parent, long count) {
+        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
+        l.setRole(LabelRole.HIERARCHY);
+        l.setExtendsLabel(parent);
+        return l;
+    }
+
+    private static LabelInfo tag(String name, List<String> taggedEntities, long count) {
+        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
+        l.setRole(LabelRole.TAG);
+        l.setTaggedEntities(new ArrayList<>(taggedEntities));
+        return l;
+    }
+
+    private static RelationshipTypeInfo rel(String name, long count, Connection connection) {
+        return new RelationshipTypeInfo(name, count, new ArrayList<>(List.of(connection)), new ArrayList<>());
+    }
+
+    private static RelationshipTypeInfo parameterisedRel(String base, long count, Connection connection,
+                                                         List<String> instances) {
+        var typeParameters = List.of(new TypeParameter(0, List.of(instances.get(0))));
+        return new RelationshipTypeInfo(base, count, new ArrayList<>(List.of(connection)),
+                new ArrayList<>(), typeParameters, instances);
+    }
+
+    private static long relTarget(SeedPlan plan, String relType) {
+        return plan.rels().stream()
+                .filter(p -> p.relType().equals(relType))
+                .findFirst().orElseThrow().target();
+    }
+
+    // ---------- HIERARCHY ----------
+
+    private static SeedPlan.RelPlan planRelByType(SeedPlan plan, String relType) {
+        return plan.rels().stream()
+                .filter(p -> p.relType().equals(relType))
+                .findFirst().orElse(null);
+    }
+
+    private static SeedPlan.NodeCreate bucketForLabels(SeedPlan plan, List<String> labels) {
+        return plan.nodeCreates().stream()
+                .filter(b -> b.labels().equals(labels))
+                .findFirst().orElse(null);
+    }
 
     @Test
     void linearDownScaleAppliedToBothNodesAndRelationships() {
@@ -37,8 +80,8 @@ class SchemaSeederPlanTest {
         var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.1d));
 
         assertEquals(100L, plan.totalForLabel("Person"));
-        assertEquals(10L,  plan.totalForLabel("Company"));
-        assertEquals(50L,  relTarget(plan, "WORKS_AT"));
+        assertEquals(10L, plan.totalForLabel("Company"));
+        assertEquals(50L, relTarget(plan, "WORKS_AT"));
     }
 
     @Test
@@ -78,6 +121,8 @@ class SchemaSeederPlanTest {
         assertEquals(1_000L, plan.totalForLabel("Person"));
         assertEquals(2_500L, relTarget(plan, "KNOWS"));
     }
+
+    // ---------- TAG ----------
 
     @Test
     void parameterisedRelTypesUnrollOneRelPlanPerInstance() {
@@ -122,10 +167,8 @@ class SchemaSeederPlanTest {
 
         var planEntry = planRelByType(plan, "OWNS");
         assertEquals("Holder", planEntry.startLabel());
-        assertEquals("Asset",  planEntry.endLabel());
+        assertEquals("Asset", planEntry.endLabel());
     }
-
-    // ---------- HIERARCHY ----------
 
     @Test
     void hierarchyChildCarvesNodesOutOfParentTotal() {
@@ -136,7 +179,7 @@ class SchemaSeederPlanTest {
         var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
 
         assertEquals(100L, plan.totalForLabel("Person"), "every node carries Person");
-        assertEquals(40L,  plan.totalForLabel("Employee"), "subset of Persons carry Employee too");
+        assertEquals(40L, plan.totalForLabel("Employee"), "subset of Persons carry Employee too");
 
         // Two buckets: 40 Person+Employee, 60 plain Person.
         var withSub = bucketForLabels(plan, List.of("Person", "Employee"));
@@ -158,11 +201,13 @@ class SchemaSeederPlanTest {
         var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
 
         assertEquals(1_000L, plan.totalForLabel("Person"));
-        assertEquals(400L,   plan.totalForLabel("Employee"));
-        assertEquals(200L,   plan.totalForLabel("Customer"));
+        assertEquals(400L, plan.totalForLabel("Employee"));
+        assertEquals(200L, plan.totalForLabel("Customer"));
         // Plain Person = 1000 − 400 − 200 = 400.
         assertEquals(400L, bucketForLabels(plan, List.of("Person")).count());
     }
+
+    // ---------- audit warnings ----------
 
     @Test
     void multiLevelHierarchyChainAppliesEveryAncestorLabel() {
@@ -175,8 +220,8 @@ class SchemaSeederPlanTest {
 
         // Each label sums to the right total.
         assertEquals(1_000L, plan.totalForLabel("Person"));
-        assertEquals(400L,   plan.totalForLabel("Employee"));
-        assertEquals(50L,    plan.totalForLabel("Manager"));
+        assertEquals(400L, plan.totalForLabel("Employee"));
+        assertEquals(50L, plan.totalForLabel("Manager"));
 
         // The deepest bucket carries all three labels.
         var managerBucket = bucketForLabels(plan, List.of("Person", "Employee", "Manager"));
@@ -188,6 +233,8 @@ class SchemaSeederPlanTest {
         assertNotNull(plainEmployee);
         assertEquals(350L, plainEmployee.count());
     }
+
+    // ---------- skipped rels ----------
 
     @Test
     void hierarchyWithoutExtendsAborts() {
@@ -201,6 +248,8 @@ class SchemaSeederPlanTest {
                 () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
         assertTrue(ex.getMessage().contains("Orphan"));
     }
+
+    // ---------- math helpers ----------
 
     @Test
     void hierarchyExtendingMissingLabelAborts() {
@@ -232,7 +281,7 @@ class SchemaSeederPlanTest {
         assertTrue(ex.getMessage().toLowerCase().contains("cycle"));
     }
 
-    // ---------- TAG ----------
+    // ---------- DDL builders ----------
 
     @Test
     void tagApplicationProducesProportionalHostCounts() {
@@ -292,6 +341,8 @@ class SchemaSeederPlanTest {
         assertTrue(ex.getMessage().contains("OrphanTag"));
     }
 
+    // ---------- fixture helpers ----------
+
     @Test
     void multipleSchemaErrorsAreReportedTogether() {
         // Both an orphan TAG and a broken HIERARCHY → one combined exception listing both.
@@ -315,8 +366,6 @@ class SchemaSeederPlanTest {
                 "hierarchy section header missing");
     }
 
-    // ---------- audit warnings ----------
-
     @Test
     void entityWithoutUniquenessIsRecordedInWarnings() {
         var doc = newDoc();
@@ -331,8 +380,6 @@ class SchemaSeederPlanTest {
         assertEquals(1, plan.entityNoUniquenessWarnings().size(),
                 "WithConstraint should not appear in warnings");
     }
-
-    // ---------- skipped rels ----------
 
     @Test
     void relationshipWithEmptyEndpointPoolIsRecordedAsSkipped() {
@@ -352,13 +399,11 @@ class SchemaSeederPlanTest {
                 "reason should name the missing label: " + skipped.reason());
     }
 
-    // ---------- math helpers ----------
-
     @Test
     void scaledNodeCountClampsAtOneForPositiveSources() {
-        assertEquals(0L,  Scaling.scaledNodeCount(0L,    0.5d));
-        assertEquals(1L,  Scaling.scaledNodeCount(2L,    0.001d));
-        assertEquals(50L, Scaling.scaledNodeCount(100L,  0.5d));
+        assertEquals(0L, Scaling.scaledNodeCount(0L, 0.5d));
+        assertEquals(1L, Scaling.scaledNodeCount(2L, 0.001d));
+        assertEquals(50L, Scaling.scaledNodeCount(100L, 0.5d));
     }
 
     @Test
@@ -367,8 +412,6 @@ class SchemaSeederPlanTest {
         assertEquals(0L, Scaling.saturatingMultiply(0L, 1_000_000L));
         assertEquals(12L, Scaling.saturatingMultiply(3L, 4L));
     }
-
-    // ---------- DDL builders ----------
 
     @Test
     void uniquenessConstraintDdlUsesRequireIsUnique() {
@@ -398,60 +441,5 @@ class SchemaSeederPlanTest {
     void lookupIndexSkipped() {
         var idx = new IndexInfo("lookup", "LOOKUP", "node", List.of(), List.of(), "ONLINE", 0L, "");
         assertNull(IndexDdl.build(idx));
-    }
-
-    // ---------- fixture helpers ----------
-
-    private static SchemaDocument newDoc() {
-        return new SchemaDocument("bolt://localhost:7687", "neo4j", "5.26.0", null);
-    }
-
-    private static LabelInfo entity(String name, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.ENTITY);
-        return l;
-    }
-
-    private static LabelInfo hierarchy(String name, String parent, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.HIERARCHY);
-        l.setExtendsLabel(parent);
-        return l;
-    }
-
-    private static LabelInfo tag(String name, List<String> taggedEntities, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.TAG);
-        l.setTaggedEntities(new ArrayList<>(taggedEntities));
-        return l;
-    }
-
-    private static RelationshipTypeInfo rel(String name, long count, Connection connection) {
-        return new RelationshipTypeInfo(name, count, new ArrayList<>(List.of(connection)), new ArrayList<>());
-    }
-
-    private static RelationshipTypeInfo parameterisedRel(String base, long count, Connection connection,
-                                                         List<String> instances) {
-        var typeParameters = List.of(new TypeParameter(0, List.of(instances.get(0))));
-        return new RelationshipTypeInfo(base, count, new ArrayList<>(List.of(connection)),
-                new ArrayList<>(), typeParameters, instances);
-    }
-
-    private static long relTarget(SeedPlan plan, String relType) {
-        return plan.rels().stream()
-                .filter(p -> p.relType().equals(relType))
-                .findFirst().orElseThrow().target();
-    }
-
-    private static SeedPlan.RelPlan planRelByType(SeedPlan plan, String relType) {
-        return plan.rels().stream()
-                .filter(p -> p.relType().equals(relType))
-                .findFirst().orElse(null);
-    }
-
-    private static SeedPlan.NodeCreate bucketForLabels(SeedPlan plan, List<String> labels) {
-        return plan.nodeCreates().stream()
-                .filter(b -> b.labels().equals(labels))
-                .findFirst().orElse(null);
     }
 }

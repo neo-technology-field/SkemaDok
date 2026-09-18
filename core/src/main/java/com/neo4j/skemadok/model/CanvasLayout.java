@@ -36,7 +36,9 @@ public class CanvasLayout {
     private double panX = 0.0;
     private double panY = 0.0;
 
-    /** Hierarchy display mode chosen by the user: "none", "edges", or "boxes". */
+    /**
+     * Hierarchy display mode chosen by the user: "none", "edges", or "boxes".
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String hierarchyMode;
 

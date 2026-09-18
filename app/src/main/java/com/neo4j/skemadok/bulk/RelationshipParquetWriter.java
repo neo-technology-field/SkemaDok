@@ -3,32 +3,20 @@ package com.neo4j.skemadok.bulk;
 import com.neo4j.skemadok.model.PropertyInfo;
 import com.neo4j.skemadok.model.RelationshipTypeInfo;
 import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.seeder.PlaceholderValueGenerator;
-import com.neo4j.skemadok.seeder.PropertyValueGenerator;
-import com.neo4j.skemadok.seeder.SeedOptions;
-import com.neo4j.skemadok.seeder.SeedPlan;
-import com.neo4j.skemadok.seeder.UniquenessConstraints;
+import com.neo4j.skemadok.seeder.*;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.io.api.Binary;
-import org.apache.parquet.schema.LogicalTypeAnnotation;
-import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.PrimitiveType;
-import org.apache.parquet.schema.Type;
-import org.apache.parquet.schema.Types;
+import org.apache.parquet.schema.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Random;
+import java.util.*;
 
 /**
  * Writes one Parquet file per {@link SeedPlan.RelPlan} entry into the relationships output directory.
@@ -72,6 +60,22 @@ class RelationshipParquetWriter {
             }
         }
         return index;
+    }
+
+    private static MessageType buildSchema(String relType, List<PropertyInfo> properties) {
+        var fields = new ArrayList<Type>();
+        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
+                .named(":START_ID"));
+        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
+                .named(":END_ID"));
+        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
+                .as(LogicalTypeAnnotation.stringType())
+                .named(":TYPE"));
+        for (var prop : properties) {
+            var columnName = prop.name() + ":" + ParquetTypeMapper.neo4jTypeSuffix(prop.types());
+            fields.add(ParquetTypeMapper.optionalPropertyField(columnName, prop.types()));
+        }
+        return new MessageType("schema", fields);
     }
 
     List<ExportResult.WrittenFile> writeAll(Path relsDir) throws IOException {
@@ -127,22 +131,6 @@ class RelationshipParquetWriter {
             }
         }
         return new ExportResult.WrittenFile(outputPath, totalRows);
-    }
-
-    private static MessageType buildSchema(String relType, List<PropertyInfo> properties) {
-        var fields = new ArrayList<Type>();
-        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
-                .named(":START_ID"));
-        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.REQUIRED)
-                .named(":END_ID"));
-        fields.add(Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
-                .as(LogicalTypeAnnotation.stringType())
-                .named(":TYPE"));
-        for (var prop : properties) {
-            var columnName = prop.name() + ":" + ParquetTypeMapper.neo4jTypeSuffix(prop.types());
-            fields.add(ParquetTypeMapper.optionalPropertyField(columnName, prop.types()));
-        }
-        return new MessageType("schema", fields);
     }
 
     /**

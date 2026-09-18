@@ -25,21 +25,17 @@ import java.util.concurrent.Callable;
 public class GenerateCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(GenerateCommand.class);
-
+    private final List<DocumentGenerator> generators;
+    private final ObjectMapper objectMapper;
     @Option(names = {"-s", "--schema"}, required = true,
             description = "Path to the enriched schema JSON file")
     private Path schemaFile;
-
     @Option(names = {"-f", "--format"}, defaultValue = "asciidoc",
             description = "Output format: asciidoc, markdown (default: ${DEFAULT-VALUE})")
     private String format;
-
     @Option(names = {"-o", "--output"},
             description = "Output file path (default: schema-doc.adoc or schema-doc.md)")
     private Path outputFile;
-
-    private final List<DocumentGenerator> generators;
-    private final ObjectMapper objectMapper;
 
     public GenerateCommand(List<DocumentGenerator> generators, ObjectMapper objectMapper) {
         this.generators = generators;

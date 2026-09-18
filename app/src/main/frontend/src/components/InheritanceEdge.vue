@@ -15,50 +15,50 @@
 <template>
   <g v-if="nodeGeometry" class="inheritance-edge">
     <polyline
-      :points="svgPoints"
-      fill="none"
-      :stroke="selected ? '#93c5fd' : '#6b7db3'"
-      stroke-width="1.5"
-      stroke-dasharray="6 4"
+        :points="svgPoints"
+        :stroke="selected ? '#93c5fd' : '#6b7db3'"
+        fill="none"
+        stroke-dasharray="6 4"
+        stroke-width="1.5"
     />
     <polygon
-      v-if="arrowPolygon"
-      :points="arrowPolygon"
-      fill="none"
-      :stroke="selected ? '#93c5fd' : '#6b7db3'"
-      stroke-width="1.5"
-      stroke-linejoin="round"
+        v-if="arrowPolygon"
+        :points="arrowPolygon"
+        :stroke="selected ? '#93c5fd' : '#6b7db3'"
+        fill="none"
+        stroke-linejoin="round"
+        stroke-width="1.5"
     />
   </g>
 </template>
 
 <script setup>
-import { computed, inject } from 'vue'
-import { useVueFlow } from '@vue-flow/core'
-import { resolveAnchor, projectOntoBorder } from '../composables/useConnectionPoints.js'
+import {computed, inject} from 'vue'
+import {useVueFlow} from '@vue-flow/core'
+import {projectOntoBorder, resolveAnchor} from '../composables/useConnectionPoints.js'
 
 const props = defineProps({
-  id:       { type: String,  required: true },
-  source:   String,
-  target:   String,
-  sourceX:  { type: Number, required: true },
-  sourceY:  { type: Number, required: true },
-  targetX:  { type: Number, required: true },
-  targetY:  { type: Number, required: true },
-  data:     Object,
-  selected: { type: Boolean, default: false }
+  id: {type: String, required: true},
+  source: String,
+  target: String,
+  sourceX: {type: Number, required: true},
+  sourceY: {type: Number, required: true},
+  targetX: {type: Number, required: true},
+  targetY: {type: Number, required: true},
+  data: Object,
+  selected: {type: Boolean, default: false}
 })
 
-const { findNode } = useVueFlow()
+const {findNode} = useVueFlow()
 
 const localWaypoints = inject('localWaypoints')
 
 const nodeGeometry = computed(() => {
   const src = findNode(props.source)
   const tgt = findNode(props.target)
-  const sw = src?.data?.groupWidth  ?? src?.dimensions?.width
+  const sw = src?.data?.groupWidth ?? src?.dimensions?.width
   const sh = src?.data?.groupHeight ?? src?.dimensions?.height
-  const tw = tgt?.data?.groupWidth  ?? tgt?.dimensions?.width
+  const tw = tgt?.data?.groupWidth ?? tgt?.dimensions?.width
   const th = tgt?.data?.groupHeight ?? tgt?.dimensions?.height
   if (!sw || !sh || !tw || !th) return null
   return {
@@ -81,18 +81,18 @@ const endpoints = computed(() => {
   const g = nodeGeometry.value
   if (!g) {
     return {
-      start: { x: props.sourceX, y: props.sourceY },
-      end:   { x: props.targetX, y: props.targetY }
+      start: {x: props.sourceX, y: props.sourceY},
+      end: {x: props.targetX, y: props.targetY}
     }
   }
-  const sourceBox = { cx: g.scx, cy: g.scy, w: g.sw, h: g.sh }
-  const targetBox = { cx: g.tcx, cy: g.tcy, w: g.tw, h: g.th }
+  const sourceBox = {cx: g.scx, cy: g.scy, w: g.sw, h: g.sh}
+  const targetBox = {cx: g.tcx, cy: g.tcy, w: g.tw, h: g.th}
 
   const pts = waypoints.value
   if (pts.length > 0) {
     return {
       start: projectOntoBorder(sourceBox, pts[0]),
-      end:   projectOntoBorder(targetBox, pts[pts.length - 1])
+      end: projectOntoBorder(targetBox, pts[pts.length - 1])
     }
   }
 
@@ -101,12 +101,12 @@ const endpoints = computed(() => {
   if (sourceAnchor && targetAnchor) {
     return {
       start: resolveAnchor(sourceBox, sourceAnchor),
-      end:   resolveAnchor(targetBox, targetAnchor)
+      end: resolveAnchor(targetBox, targetAnchor)
     }
   }
   return {
-    start: { x: g.scx, y: g.scy },
-    end:   { x: g.tcx, y: g.tcy }
+    start: {x: g.scx, y: g.scy},
+    end: {x: g.tcx, y: g.tcy}
   }
 })
 
@@ -126,10 +126,10 @@ const arrowPolygon = computed(() => {
   if (len < 1) return null
   const nx = dx / len
   const ny = dy / len
-  const size  = 12
+  const size = 12
   const theta = Math.PI / 6   // 30° half-angle → slimmer than filled arrow
-  const cos   = Math.cos(theta)
-  const sin   = Math.sin(theta)
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
   const lx = e.x - size * (nx * cos + ny * sin)
   const ly = e.y - size * (ny * cos - nx * sin)
   const rx = e.x - size * (nx * cos - ny * sin)

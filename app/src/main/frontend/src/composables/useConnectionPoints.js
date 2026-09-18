@@ -49,15 +49,20 @@ export function pickSide(cx, cy, w, h, px, py) {
  * collapsing to the box centre.
  */
 export function resolveAnchor(geom, anchor) {
-  const { cx, cy, w, h } = geom
+  const {cx, cy, w, h} = geom
   const halfW = w / 2, halfH = h / 2
   const frac = anchor.frac ?? (anchor.point != null ? anchor.point / 4 : 0.5)
   switch (anchor.side) {
-    case 'top':    return { x: cx - halfW + w * frac, y: cy - halfH }
-    case 'bottom': return { x: cx - halfW + w * frac, y: cy + halfH }
-    case 'left':   return { x: cx - halfW, y: cy - halfH + h * frac }
-    case 'right':  return { x: cx + halfW, y: cy - halfH + h * frac }
-    default:       return { x: cx, y: cy }
+    case 'top':
+      return {x: cx - halfW + w * frac, y: cy - halfH}
+    case 'bottom':
+      return {x: cx - halfW + w * frac, y: cy + halfH}
+    case 'left':
+      return {x: cx - halfW, y: cy - halfH + h * frac}
+    case 'right':
+      return {x: cx + halfW, y: cy - halfH + h * frac}
+    default:
+      return {x: cx, y: cy}
   }
 }
 
@@ -78,15 +83,19 @@ const CORNER_INSET = 4
  * exactly — without the port coordinate ever having to be returned or stored.
  */
 export function projectOntoBorder(geom, point) {
-  const { cx, cy, w, h } = geom
+  const {cx, cy, w, h} = geom
   const halfW = w / 2, halfH = h / 2
   const insetY = [cy - halfH + CORNER_INSET, cy + halfH - CORNER_INSET]
   const insetX = [cx - halfW + CORNER_INSET, cx + halfW - CORNER_INSET]
   switch (pickSide(cx, cy, w, h, point.x, point.y)) {
-    case 'left':  return { x: cx - halfW, y: clamp(point.y, insetY[0], insetY[1]) }
-    case 'right': return { x: cx + halfW, y: clamp(point.y, insetY[0], insetY[1]) }
-    case 'top':   return { x: clamp(point.x, insetX[0], insetX[1]), y: cy - halfH }
-    default:      return { x: clamp(point.x, insetX[0], insetX[1]), y: cy + halfH }
+    case 'left':
+      return {x: cx - halfW, y: clamp(point.y, insetY[0], insetY[1])}
+    case 'right':
+      return {x: cx + halfW, y: clamp(point.y, insetY[0], insetY[1])}
+    case 'top':
+      return {x: clamp(point.x, insetX[0], insetX[1]), y: cy - halfH}
+    default:
+      return {x: clamp(point.x, insetX[0], insetX[1]), y: cy + halfH}
   }
 }
 
@@ -101,14 +110,14 @@ function sideLength(geom, side) {
 // Fixed self-loop placement: PolylineEdge.loopWaypointsForSide attaches the
 // loop a quarter of the box width in from the right edge, i.e. frac 0.75.
 const SELF_LOOP_SIDES = ['top', 'bottom']
-const SELF_LOOP_FRAC  = 0.75
-const SELF_LOOP_BAND  = { lo: 0.62, hi: 0.88 }
+const SELF_LOOP_FRAC = 0.75
+const SELF_LOOP_BAND = {lo: 0.62, hi: 0.88}
 
 // Inset from the corners so an anchor never lands exactly on one.
-const BAND_NOMINAL = { lo: 0.04, hi: 0.96 }
+const BAND_NOMINAL = {lo: 0.04, hi: 0.96}
 // Used only when the nominal band cannot keep anchors MIN_SEP_PX apart.
-const BAND_WIDEST  = { lo: 0.02, hi: 0.98 }
-const MIN_SEP_PX   = 14
+const BAND_WIDEST = {lo: 0.02, hi: 0.98}
+const MIN_SEP_PX = 14
 
 /**
  * The usable band on one side, as a nominal and a widest variant.
@@ -119,8 +128,8 @@ const MIN_SEP_PX   = 14
 function availableBand(hasSelfLoop) {
   const hi = hasSelfLoop ? SELF_LOOP_BAND.lo - 0.04 : null
   return hasSelfLoop
-    ? { nominal: { lo: BAND_NOMINAL.lo, hi }, widest: { lo: BAND_WIDEST.lo, hi } }
-    : { nominal: BAND_NOMINAL, widest: BAND_WIDEST }
+    ? {nominal: {lo: BAND_NOMINAL.lo, hi}, widest: {lo: BAND_WIDEST.lo, hi}}
+    : {nominal: BAND_NOMINAL, widest: BAND_WIDEST}
 }
 
 /**
@@ -153,8 +162,8 @@ export function computeAnchors(nodeGeom, edges) {
       selfLoopSides.add(`${e.source}|${side}`)
     }
     result.set(e.id, {
-      sourceAnchor: { side: SELF_LOOP_SIDES[0], frac: SELF_LOOP_FRAC },
-      targetAnchor: { side: SELF_LOOP_SIDES[1], frac: SELF_LOOP_FRAC }
+      sourceAnchor: {side: SELF_LOOP_SIDES[0], frac: SELF_LOOP_FRAC},
+      targetAnchor: {side: SELF_LOOP_SIDES[1], frac: SELF_LOOP_FRAC}
     })
   }
 
@@ -170,15 +179,15 @@ export function computeAnchors(nodeGeom, edges) {
     const targetKey = `${e.target}|${targetSide}`
     if (!bySide.has(sourceKey)) bySide.set(sourceKey, [])
     if (!bySide.has(targetKey)) bySide.set(targetKey, [])
-    bySide.get(sourceKey).push({ edgeId: e.id, end: 'source', otherPos: axisPos(t, sourceSide) })
-    bySide.get(targetKey).push({ edgeId: e.id, end: 'target', otherPos: axisPos(s, targetSide) })
+    bySide.get(sourceKey).push({edgeId: e.id, end: 'source', otherPos: axisPos(t, sourceSide)})
+    bySide.get(targetKey).push({edgeId: e.id, end: 'target', otherPos: axisPos(s, targetSide)})
   }
 
   for (const [key, list] of bySide) {
     const separator = key.lastIndexOf('|')
     const nodeId = key.slice(0, separator)
-    const side   = key.slice(separator + 1)
-    const geom   = nodeGeom.get(nodeId)
+    const side = key.slice(separator + 1)
+    const geom = nodeGeom.get(nodeId)
     if (!geom) continue
 
     const band = fitBand(availableBand(selfLoopSides.has(key)), list.length, sideLength(geom, side))
@@ -188,7 +197,7 @@ export function computeAnchors(nodeGeom, edges) {
       const frac = band.lo + (band.hi - band.lo) * (i + 1) / (list.length + 1)
       const anchorKey = attachment.end === 'source' ? 'sourceAnchor' : 'targetAnchor'
       const existing = result.get(attachment.edgeId) ?? {}
-      existing[anchorKey] = { side, frac }
+      existing[anchorKey] = {side, frac}
       result.set(attachment.edgeId, existing)
     })
   }

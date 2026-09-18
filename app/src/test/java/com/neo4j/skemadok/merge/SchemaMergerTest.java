@@ -1,11 +1,6 @@
 package com.neo4j.skemadok.merge;
 
-import com.neo4j.skemadok.model.ConstraintInfo;
-import com.neo4j.skemadok.model.IndexInfo;
-import com.neo4j.skemadok.model.LabelInfo;
-import com.neo4j.skemadok.model.RelationshipTypeInfo;
-import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.model.ViewDefinition;
+import com.neo4j.skemadok.model.*;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -125,6 +120,22 @@ class SchemaMergerTest {
         assertFalse(person.isRemoved());
         assertEquals(200, person.getNodeCount());
         assertEquals("comes back", person.getDescription());
+    }
+
+    @Test
+    void propertyDistinctValueCountComesFromIncoming() {
+        var oldProp = new PropertyInfo("status", List.of("String"), false)
+                .withDistinctValueCount(7, false);
+        var newProp = new PropertyInfo("status", List.of("String"), false)
+                .withDistinctValueCount(42, true);
+
+        var existing = docWithLabels(new LabelInfo("Person", 100, List.of(), new ArrayList<>(List.of(oldProp))));
+        var incoming = docWithLabels(new LabelInfo("Person", 200, List.of(), new ArrayList<>(List.of(newProp))));
+
+        var mergedProp = merger.merge(existing, incoming).getNodeLabels().getFirst().getProperties().getFirst();
+
+        assertEquals(Long.valueOf(42), mergedProp.distinctValueCount());
+        assertTrue(mergedProp.distinctValueCountCapped());
     }
 
     // ---- relationship type merging ------------------------------------------

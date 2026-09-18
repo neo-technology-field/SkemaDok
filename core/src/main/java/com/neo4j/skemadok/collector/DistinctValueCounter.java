@@ -25,19 +25,6 @@ class DistinctValueCounter {
     }
 
     /**
-     * Returns {@code property} unchanged when counting is disabled, or for array types
-     * (distinctness over array values isn't a meaningful cardinality signal); otherwise runs
-     * the capped dedupe query for {@code label}/{@code property.name()} and returns the
-     * property with its distinct-value count applied.
-     */
-    PropertyInfo count(Session session, String label, PropertyInfo property) {
-        if (!enabled || isArrayType(property.types())) {
-            return property;
-        }
-        return applyCount(property, collectRawCount(session, label, property.name()), cap);
-    }
-
-    /**
      * Array-typed properties (e.g. {@code StringArray}) are excluded — distinctness over
      * array values is both expensive and not a meaningful cardinality signal.
      */
@@ -53,6 +40,19 @@ class DistinctValueCounter {
     static PropertyInfo applyCount(PropertyInfo property, long rawCount, int cap) {
         boolean capped = rawCount > cap;
         return property.withDistinctValueCount(capped ? cap : rawCount, capped);
+    }
+
+    /**
+     * Returns {@code property} unchanged when counting is disabled, or for array types
+     * (distinctness over array values isn't a meaningful cardinality signal); otherwise runs
+     * the capped dedupe query for {@code label}/{@code property.name()} and returns the
+     * property with its distinct-value count applied.
+     */
+    PropertyInfo count(Session session, String label, PropertyInfo property) {
+        if (!enabled || isArrayType(property.types())) {
+            return property;
+        }
+        return applyCount(property, collectRawCount(session, label, property.name()), cap);
     }
 
     /**

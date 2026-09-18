@@ -26,13 +26,11 @@ public class UiCommand implements Callable<Integer> {
     public static final String COMMAND_NAME = "ui";
 
     private static final Logger log = LoggerFactory.getLogger(UiCommand.class);
-
+    private final SchemaService schemaService;
+    private final int serverPort;
     @Option(names = {"-s", "--schema"}, required = true,
             description = "Path to the schema JSON file produced by 'collect'")
     private Path schemaFile;
-
-    private final SchemaService schemaService;
-    private final int serverPort;
 
     public UiCommand(SchemaService schemaService, @Value("${server.port}") int serverPort) {
         this.schemaService = schemaService;

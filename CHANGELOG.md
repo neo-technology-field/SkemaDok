@@ -25,3 +25,4 @@
 
 - UI: improved lay-outing
 - collector: collect distinct counts
+- seeder: use collected distinct-value counts to reproduce property cardinality

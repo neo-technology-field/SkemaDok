@@ -17,9 +17,9 @@ import java.util.stream.Collectors;
  * The {@code name} field is the stable merge key.
  */
 @JsonAutoDetect(
-        fieldVisibility    = JsonAutoDetect.Visibility.ANY,
-        getterVisibility   = JsonAutoDetect.Visibility.NONE,
-        setterVisibility   = JsonAutoDetect.Visibility.NONE,
+        fieldVisibility = JsonAutoDetect.Visibility.ANY,
+        getterVisibility = JsonAutoDetect.Visibility.NONE,
+        setterVisibility = JsonAutoDetect.Visibility.NONE,
         isGetterVisibility = JsonAutoDetect.Visibility.NONE
 )
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -28,12 +28,16 @@ public class RelationshipTypeInfo {
 
     private String name;
     private long count;
-    /** Directed label pairs for this relationship type. Source of truth for connectivity. */
+    /**
+     * Directed label pairs for this relationship type. Source of truth for connectivity.
+     */
     private List<Connection> connections = new ArrayList<>();
     private List<PropertyInfo> properties = new ArrayList<>();
     private String description = "";
 
-    /** Source system or integration that creates this relationship type. User-provided annotation. */
+    /**
+     * Source system or integration that creates this relationship type. User-provided annotation.
+     */
     private String dataSource = "";
 
     /**
@@ -48,7 +52,9 @@ public class RelationshipTypeInfo {
      */
     private List<TypeParameter> typeParameters;
 
-    /** The raw relationship type names collapsed into this parameterised entry. Null for non-parameterised types. */
+    /**
+     * The raw relationship type names collapsed into this parameterised entry. Null for non-parameterised types.
+     */
     private List<String> instances;
 
     /**
@@ -57,11 +63,15 @@ public class RelationshipTypeInfo {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<String> displayProperties = new ArrayList<>();
 
-    /** For Jackson deserialization. */
+    /**
+     * For Jackson deserialization.
+     */
     private RelationshipTypeInfo() {
     }
 
-    /** Constructor for plain (non-parameterised) relationship types. */
+    /**
+     * Constructor for plain (non-parameterised) relationship types.
+     */
     public RelationshipTypeInfo(
             String name, long count,
             List<Connection> connections,
@@ -72,7 +82,9 @@ public class RelationshipTypeInfo {
         this.properties = properties;
     }
 
-    /** Constructor for parameterised relationship type families. */
+    /**
+     * Constructor for parameterised relationship type families.
+     */
     public RelationshipTypeInfo(
             String name, long count,
             List<Connection> connections,
@@ -91,7 +103,9 @@ public class RelationshipTypeInfo {
         return count;
     }
 
-    /** Returns connections sorted by count descending so the most frequent paths appear first in generated docs. */
+    /**
+     * Returns connections sorted by count descending so the most frequent paths appear first in generated docs.
+     */
     public List<Connection> getConnections() {
         return connections.stream()
                 .sorted(Comparator.comparingLong(Connection::count).reversed())
@@ -122,13 +136,13 @@ public class RelationshipTypeInfo {
         return removed;
     }
 
-    public void setRemoved(Boolean removed) {
-        this.removed = removed;
-    }
-
     @JsonIgnore
     public boolean isRemoved() {
         return Boolean.TRUE.equals(removed);
+    }
+
+    public void setRemoved(Boolean removed) {
+        this.removed = removed;
     }
 
     public List<TypeParameter> getTypeParameters() {

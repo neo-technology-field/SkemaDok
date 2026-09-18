@@ -1,12 +1,6 @@
 package com.neo4j.skemadok.seeder;
 
-import com.neo4j.skemadok.model.Connection;
-import com.neo4j.skemadok.model.ConstraintInfo;
-import com.neo4j.skemadok.model.LabelInfo;
-import com.neo4j.skemadok.model.LabelRole;
-import com.neo4j.skemadok.model.PropertyInfo;
-import com.neo4j.skemadok.model.RelationshipTypeInfo;
-import com.neo4j.skemadok.model.SchemaDocument;
+import com.neo4j.skemadok.model.*;
 import org.junit.jupiter.api.Test;
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.Driver;
@@ -32,135 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SchemaSeederIT {
 
     private static final String ADMIN_PASSWORD = "test-password";
-    private static final String DATABASE = "neo4j";
-
     @Container
     static final Neo4jContainer<?> neo4j = new Neo4jContainer<>("neo4j:latest")
             .withAdminPassword(ADMIN_PASSWORD);
-
-    @Test
-    void seedsLabelsRelationshipsAndConstraintsAtScaleOne() {
-        var doc = simpleSchema();
-
-        var plan = runSeed(doc, defaults().withDrop(true).withScale(1d));
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            assertThat(countNodes(session, "Person")).isEqualTo(plan.totalForLabel("Person"));
-            assertThat(countNodes(session, "Company")).isEqualTo(plan.totalForLabel("Company"));
-            assertThat(countRels(session, "WORKS_AT")).isEqualTo(planRel(plan, "WORKS_AT"));
-
-            // id values are populated via the unique-by-index generator.
-            var sampleId = session.run("MATCH (p:Person) RETURN p.id AS id LIMIT 1")
-                    .single().get("id").asString();
-            assertThat(sampleId).isNotEmpty();
-
-            // Both uniqueness constraints (id, email) from the document were replayed.
-            assertThat(constraintNames(session)).contains("person_id_unique", "person_email_unique");
-
-            // Non-id unique property has no duplicates after seeding.
-            var emailDuplicates = session.run(
-                    "MATCH (p:Person) WITH p.email AS email, count(*) AS c "
-                            + "WHERE c > 1 RETURN count(*) AS dups")
-                    .single().get("dups").asLong();
-            assertThat(emailDuplicates).isZero();
-
-            // __seedId is cleaned up after seeding.
-            assertThat(nodesWithSeedId(session)).isZero();
-
-            // The synthetic seed-id index is dropped after seeding.
-            assertThat(indexNames(session)).doesNotContain("skemadok_seed_id_Person");
-        }
-    }
-
-    @Test
-    void downScaleProducesProportionallyFewerNodesAndRels() {
-        var doc = simpleSchema();
-
-        var plan = runSeed(doc, defaults().withDrop(true).withScale(0.1d));
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            assertThat(countNodes(session, "Person")).isEqualTo(plan.totalForLabel("Person"));
-            assertThat(countNodes(session, "Company")).isEqualTo(plan.totalForLabel("Company"));
-            assertThat(countRels(session, "WORKS_AT")).isEqualTo(planRel(plan, "WORKS_AT"));
-        }
-    }
-
-    @Test
-    void dryRunDoesNotWriteAnything() {
-        var doc = simpleSchema();
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            session.run("MATCH (n) DETACH DELETE n").consume();
-        }
-        var seeder = new SchemaSeeder();
-        var plan = seeder.plan(doc, defaults().withDryRun(true).withScale(1d));
-        assertThat(plan.nodeCreates()).isNotEmpty();
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            assertThat(countAllNodes(session)).isZero();
-        }
-    }
-
-    @Test
-    void hierarchyChildrenCarryEveryAncestorLabelInTheChain() {
-        var doc = hierarchySchema();
-
-        runSeed(doc, defaults().withDrop(true).withScale(1d));
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            // Total Person count = 100.
-            assertThat(countNodes(session, "Person")).isEqualTo(100L);
-            // Employee count (subset of Person) = 40.
-            assertThat(countNodes(session, "Employee")).isEqualTo(40L);
-            // Manager count (subset of Employee) = 10.
-            assertThat(countNodes(session, "Manager")).isEqualTo(10L);
-
-            // Every Employee is also a Person.
-            var employeesNotPersons = session.run(
-                    "MATCH (n:Employee) WHERE NOT n:Person RETURN count(n) AS c")
-                    .single().get("c").asLong();
-            assertThat(employeesNotPersons).isZero();
-
-            // Every Manager is also an Employee and a Person.
-            var managersNotEmployees = session.run(
-                    "MATCH (n:Manager) WHERE NOT n:Employee OR NOT n:Person RETURN count(n) AS c")
-                    .single().get("c").asLong();
-            assertThat(managersNotEmployees).isZero();
-
-            // Sub-label uniqueness constraint enforced (employeeNumber unique across Employees).
-            assertThat(constraintNames(session)).contains("employee_number_unique");
-            var duplicateEmployeeNumbers = session.run(
-                    "MATCH (e:Employee) WITH e.employeeNumber AS n, count(*) AS c "
-                            + "WHERE c > 1 RETURN count(*) AS dups")
-                    .single().get("dups").asLong();
-            assertThat(duplicateEmployeeNumbers).isZero();
-
-            // __seedId removed from every label including Employee and Manager.
-            assertThat(nodesWithSeedId(session)).isZero();
-        }
-    }
-
-    @Test
-    void tagsAreAppliedOnTopOfExistingEntities() {
-        var doc = tagSchema();
-
-        runSeed(doc, defaults().withDrop(true).withScale(1d));
-
-        try (var driver = openDriver(); var session = driver.session()) {
-            assertThat(countNodes(session, "Person")).isEqualTo(50L);
-            assertThat(countNodes(session, "VIP")).isEqualTo(10L);
-
-            // Every VIP is also a Person.
-            var vipsNotPersons = session.run(
-                    "MATCH (n:VIP) WHERE NOT n:Person RETURN count(n) AS c")
-                    .single().get("c").asLong();
-            assertThat(vipsNotPersons).isZero();
-
-            assertThat(nodesWithSeedId(session)).isZero();
-        }
-    }
-
-    // ---------- helpers ----------
+    private static final String DATABASE = "neo4j";
 
     private static SeedPlan runSeed(SchemaDocument doc, SeedOptions options) {
         var seeder = new SchemaSeeder();
@@ -261,6 +130,8 @@ class SchemaSeederIT {
         return doc;
     }
 
+    // ---------- helpers ----------
+
     private static Driver openDriver() {
         return GraphDatabase.driver(neo4j.getBoltUrl(), AuthTokens.basic("neo4j", ADMIN_PASSWORD));
     }
@@ -298,5 +169,127 @@ class SchemaSeederIT {
         return plan.rels().stream()
                 .filter(r -> r.relType().equals(relType))
                 .findFirst().orElseThrow().target();
+    }
+
+    @Test
+    void seedsLabelsRelationshipsAndConstraintsAtScaleOne() {
+        var doc = simpleSchema();
+
+        var plan = runSeed(doc, defaults().withDrop(true).withScale(1d));
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            assertThat(countNodes(session, "Person")).isEqualTo(plan.totalForLabel("Person"));
+            assertThat(countNodes(session, "Company")).isEqualTo(plan.totalForLabel("Company"));
+            assertThat(countRels(session, "WORKS_AT")).isEqualTo(planRel(plan, "WORKS_AT"));
+
+            // id values are populated via the unique-by-index generator.
+            var sampleId = session.run("MATCH (p:Person) RETURN p.id AS id LIMIT 1")
+                    .single().get("id").asString();
+            assertThat(sampleId).isNotEmpty();
+
+            // Both uniqueness constraints (id, email) from the document were replayed.
+            assertThat(constraintNames(session)).contains("person_id_unique", "person_email_unique");
+
+            // Non-id unique property has no duplicates after seeding.
+            var emailDuplicates = session.run(
+                            "MATCH (p:Person) WITH p.email AS email, count(*) AS c "
+                                    + "WHERE c > 1 RETURN count(*) AS dups")
+                    .single().get("dups").asLong();
+            assertThat(emailDuplicates).isZero();
+
+            // __seedId is cleaned up after seeding.
+            assertThat(nodesWithSeedId(session)).isZero();
+
+            // The synthetic seed-id index is dropped after seeding.
+            assertThat(indexNames(session)).doesNotContain("skemadok_seed_id_Person");
+        }
+    }
+
+    @Test
+    void downScaleProducesProportionallyFewerNodesAndRels() {
+        var doc = simpleSchema();
+
+        var plan = runSeed(doc, defaults().withDrop(true).withScale(0.1d));
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            assertThat(countNodes(session, "Person")).isEqualTo(plan.totalForLabel("Person"));
+            assertThat(countNodes(session, "Company")).isEqualTo(plan.totalForLabel("Company"));
+            assertThat(countRels(session, "WORKS_AT")).isEqualTo(planRel(plan, "WORKS_AT"));
+        }
+    }
+
+    @Test
+    void dryRunDoesNotWriteAnything() {
+        var doc = simpleSchema();
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            session.run("MATCH (n) DETACH DELETE n").consume();
+        }
+        var seeder = new SchemaSeeder();
+        var plan = seeder.plan(doc, defaults().withDryRun(true).withScale(1d));
+        assertThat(plan.nodeCreates()).isNotEmpty();
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            assertThat(countAllNodes(session)).isZero();
+        }
+    }
+
+    @Test
+    void hierarchyChildrenCarryEveryAncestorLabelInTheChain() {
+        var doc = hierarchySchema();
+
+        runSeed(doc, defaults().withDrop(true).withScale(1d));
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            // Total Person count = 100.
+            assertThat(countNodes(session, "Person")).isEqualTo(100L);
+            // Employee count (subset of Person) = 40.
+            assertThat(countNodes(session, "Employee")).isEqualTo(40L);
+            // Manager count (subset of Employee) = 10.
+            assertThat(countNodes(session, "Manager")).isEqualTo(10L);
+
+            // Every Employee is also a Person.
+            var employeesNotPersons = session.run(
+                            "MATCH (n:Employee) WHERE NOT n:Person RETURN count(n) AS c")
+                    .single().get("c").asLong();
+            assertThat(employeesNotPersons).isZero();
+
+            // Every Manager is also an Employee and a Person.
+            var managersNotEmployees = session.run(
+                            "MATCH (n:Manager) WHERE NOT n:Employee OR NOT n:Person RETURN count(n) AS c")
+                    .single().get("c").asLong();
+            assertThat(managersNotEmployees).isZero();
+
+            // Sub-label uniqueness constraint enforced (employeeNumber unique across Employees).
+            assertThat(constraintNames(session)).contains("employee_number_unique");
+            var duplicateEmployeeNumbers = session.run(
+                            "MATCH (e:Employee) WITH e.employeeNumber AS n, count(*) AS c "
+                                    + "WHERE c > 1 RETURN count(*) AS dups")
+                    .single().get("dups").asLong();
+            assertThat(duplicateEmployeeNumbers).isZero();
+
+            // __seedId removed from every label including Employee and Manager.
+            assertThat(nodesWithSeedId(session)).isZero();
+        }
+    }
+
+    @Test
+    void tagsAreAppliedOnTopOfExistingEntities() {
+        var doc = tagSchema();
+
+        runSeed(doc, defaults().withDrop(true).withScale(1d));
+
+        try (var driver = openDriver(); var session = driver.session()) {
+            assertThat(countNodes(session, "Person")).isEqualTo(50L);
+            assertThat(countNodes(session, "VIP")).isEqualTo(10L);
+
+            // Every VIP is also a Person.
+            var vipsNotPersons = session.run(
+                            "MATCH (n:VIP) WHERE NOT n:Person RETURN count(n) AS c")
+                    .single().get("c").asLong();
+            assertThat(vipsNotPersons).isZero();
+
+            assertThat(nodesWithSeedId(session)).isZero();
+        }
     }
 }

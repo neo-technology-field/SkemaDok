@@ -22,6 +22,77 @@ abstract class AbstractDocumentGenerator implements DocumentGenerator {
 
     // ---- Template method: preview -------------------------------------------
 
+    private static final DateTimeFormatter DISPLAY_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
+
+    /**
+     * Builds a map from entity name to the list of view names that include it.
+     *
+     * @param forLabels {@code true} to index label membership, {@code false} for relationship types
+     */
+    static Map<String, List<String>> buildEntityViewMembership(SchemaDocument doc, boolean forLabels) {
+        Map<String, List<String>> membership = new LinkedHashMap<>();
+        for (var view : doc.getViews()) {
+            var names = forLabels ? view.getLabels() : view.getRelationshipTypes();
+            for (var name : names) {
+                membership.computeIfAbsent(name, k -> new ArrayList<>()).add(view.getName());
+            }
+        }
+        return membership;
+    }
+
+    // ---- Abstract render methods (implemented by each format subclass) -------
+
+    /**
+     * Writes each view image to a {@code views/} subdirectory under {@code outputDir}
+     * and returns a map from view name to its relative path.
+     * Returns an empty map when no images are provided.
+     */
+    protected static Map<String, String> writeViewImages(Map<String, byte[]> viewImages, Path outputDir) throws IOException {
+        if (viewImages.isEmpty()) {
+            return Map.of();
+        }
+        Path viewsDir = outputDir.resolve("views");
+        Files.createDirectories(viewsDir);
+        Map<String, String> imagePaths = new LinkedHashMap<>();
+        for (var entry : viewImages.entrySet()) {
+            String slug = sanitizeFileName(entry.getKey());
+            Files.write(viewsDir.resolve(slug + ".png"), entry.getValue());
+            imagePaths.put(entry.getKey(), "views/" + slug + ".png");
+        }
+        return imagePaths;
+    }
+
+    /**
+     * Converts a display name to a safe filename slug.
+     * Used for image filenames and the main output file.
+     */
+    static String sanitizeFileName(String name) {
+        return name.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-|-$", "");
+    }
+
+    /**
+     * Formats a capture timestamp for display in generated documents.
+     */
+    static String formatInstant(Instant instant) {
+        return instant != null ? DISPLAY_FORMAT.format(instant) : "";
+    }
+
+    /**
+     * Escapes a string for safe inclusion in HTML content.
+     * Returns an empty string for {@code null} input.
+     */
+    static String htmlEsc(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    // ---- Shared utilities ---------------------------------------------------
+
     /**
      * Builds the preview response by calling the abstract render methods once per entity.
      * Labels and relationships are concatenated into single blocks.
@@ -58,8 +129,6 @@ abstract class AbstractDocumentGenerator implements DocumentGenerator {
         return new PreviewResponse(views, labelsBlock, relationsBlock, renderConstraintsBlock(doc, options));
     }
 
-    // ---- Abstract render methods (implemented by each format subclass) -------
-
     /**
      * Renders a single view section.
      *
@@ -92,67 +161,8 @@ abstract class AbstractDocumentGenerator implements DocumentGenerator {
      */
     protected abstract String renderConstraintsBlock(SchemaDocument doc, GenerateOptions options);
 
-    // ---- Shared utilities ---------------------------------------------------
-
-    /**
-     * Builds a map from entity name to the list of view names that include it.
-     *
-     * @param forLabels {@code true} to index label membership, {@code false} for relationship types
-     */
-    static Map<String, List<String>> buildEntityViewMembership(SchemaDocument doc, boolean forLabels) {
-        Map<String, List<String>> membership = new LinkedHashMap<>();
-        for (var view : doc.getViews()) {
-            var names = forLabels ? view.getLabels() : view.getRelationshipTypes();
-            for (var name : names) {
-                membership.computeIfAbsent(name, k -> new ArrayList<>()).add(view.getName());
-            }
-        }
-        return membership;
-    }
-
-    /**
-     * Writes each view image to a {@code views/} subdirectory under {@code outputDir}
-     * and returns a map from view name to its relative path.
-     * Returns an empty map when no images are provided.
-     */
-    protected static Map<String, String> writeViewImages(Map<String, byte[]> viewImages, Path outputDir) throws IOException {
-        if (viewImages.isEmpty()) {
-            return Map.of();
-        }
-        Path viewsDir = outputDir.resolve("views");
-        Files.createDirectories(viewsDir);
-        Map<String, String> imagePaths = new LinkedHashMap<>();
-        for (var entry : viewImages.entrySet()) {
-            String slug = sanitizeFileName(entry.getKey());
-            Files.write(viewsDir.resolve(slug + ".png"), entry.getValue());
-            imagePaths.put(entry.getKey(), "views/" + slug + ".png");
-        }
-        return imagePaths;
-    }
-
-    /**
-     * Converts a display name to a safe filename slug.
-     * Used for image filenames and the main output file.
-     */
-    static String sanitizeFileName(String name) {
-        return name.toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9]+", "-")
-                .replaceAll("^-|-$", "");
-    }
-
-    private static final DateTimeFormatter DISPLAY_FORMAT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
-
-    /**
-     * Formats a capture timestamp for display in generated documents.
-     */
-    static String formatInstant(Instant instant) {
-        return instant != null ? DISPLAY_FORMAT.format(instant) : "";
-    }
-
-
     protected Map<String, Object> buildModel(SchemaDocument doc, Map<String, String> imagePaths,
-                                           GenerateOptions options) {
+                                             GenerateOptions options) {
         var model = baseModel(options);
         model.put("doc", doc);
         model.put("capturedAt", formatInstant(doc.getCapturedAt()));
@@ -169,16 +179,5 @@ abstract class AbstractDocumentGenerator implements DocumentGenerator {
         Map<String, Object> model = new HashMap<>();
         model.put("includeDataSource", options.includeDataSource());
         return model;
-    }
-
-    /**
-     * Escapes a string for safe inclusion in HTML content.
-     * Returns an empty string for {@code null} input.
-     */
-    static String htmlEsc(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 }

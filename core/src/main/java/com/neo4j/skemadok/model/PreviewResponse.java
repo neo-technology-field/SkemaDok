@@ -12,4 +12,5 @@ public record PreviewResponse(
         String labelsBlock,
         String relationsBlock,
         String constraintsIndexes
-) {}
+) {
+}

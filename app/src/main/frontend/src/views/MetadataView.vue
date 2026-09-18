@@ -4,25 +4,27 @@
     <!-- ---- Entity list sidebar ---- -->
     <aside class="entity-sidebar">
       <Listbox
-        v-model="selectedItem"
-        :options="entityGroups"
-        optionLabel="name"
-        optionGroupLabel="label"
-        optionGroupChildren="items"
-        dataKey="name"
-        filter
-        filterPlaceholder="Filter entities…"
-        :filterFields="['name']"
-        class="entity-listbox"
+          v-model="selectedItem"
+          :filterFields="['name']"
+          :options="entityGroups"
+          class="entity-listbox"
+          dataKey="name"
+          filter
+          filterPlaceholder="Filter entities…"
+          optionGroupChildren="items"
+          optionGroupLabel="label"
+          optionLabel="name"
       >
         <template #optiongroup="{ option }">
           <span class="group-label">{{ option.label }}</span>
         </template>
         <template #option="{ option }">
           <span class="entity-name">{{ labelNameSet.has(option.name) ? option.name : relDisplayName(option) }}</span>
-          <span v-if="labelNameSet.has(option.name) && option.role && option.role !== 'ENTITY'" class="chip chip-tag">{{ option.role }}</span>
-          <span v-if="labelNameSet.has(option.name)" class="rel-count" :title="option.nodeCount?.toLocaleString()">{{ formatCount(option.nodeCount) }}</span>
-          <span v-else class="rel-count" :title="option.count?.toLocaleString()">{{ formatCount(option.count) }}</span>
+          <span v-if="labelNameSet.has(option.name) && option.role && option.role !== 'ENTITY'"
+                class="chip chip-tag">{{ option.role }}</span>
+          <span v-if="labelNameSet.has(option.name)" :title="option.nodeCount?.toLocaleString()"
+                class="rel-count">{{ formatCount(option.nodeCount) }}</span>
+          <span v-else :title="option.count?.toLocaleString()" class="rel-count">{{ formatCount(option.count) }}</span>
         </template>
       </Listbox>
     </aside>
@@ -36,10 +38,14 @@
             <span v-if="selected.entity.role && selected.entity.role !== 'ENTITY'" class="chip chip-tag">
               {{ selected.entity.role }}
             </span>
-            <span class="meta-stat"><span class="stat-number" :title="selected.entity.nodeCount?.toLocaleString()">{{ formatCount(selected.entity.nodeCount) }}</span> nodes</span>
+            <span class="meta-stat"><span :title="selected.entity.nodeCount?.toLocaleString()" class="stat-number">{{
+                formatCount(selected.entity.nodeCount)
+              }}</span> nodes</span>
           </template>
           <template v-else>
-            <span class="meta-stat"><span class="stat-number" :title="selected.entity.count?.toLocaleString()">{{ formatCount(selected.entity.count) }}</span> rels</span>
+            <span class="meta-stat"><span :title="selected.entity.count?.toLocaleString()" class="stat-number">{{
+                formatCount(selected.entity.count)
+              }}</span> rels</span>
             <div v-if="selected.entity.connections?.length" class="connectivity">
               <div v-for="(conn, idx) in selected.entity.connections" :key="idx" class="conn-pair">
                 <span v-for="label in conn.startLabels" :key="label" class="label-chip">{{ label }}</span>
@@ -55,19 +61,19 @@
         <div class="field-group">
           <div class="section-label">Description</div>
           <Textarea
-            v-model="editDescription"
-            placeholder="Describe this entity…"
-            autoResize
-            rows="3"
-            @blur="saveDescription"
+              v-model="editDescription"
+              autoResize
+              placeholder="Describe this entity…"
+              rows="3"
+              @blur="saveDescription"
           />
         </div>
         <div class="field-group">
           <div class="section-label">Data source</div>
           <InputText
-            v-model="editDataSource"
-            placeholder="e.g. Salesforce, Legacy ERP…"
-            @blur="saveDataSource"
+              v-model="editDataSource"
+              placeholder="e.g. Salesforce, Legacy ERP…"
+              @blur="saveDataSource"
           />
         </div>
       </div>
@@ -75,7 +81,7 @@
       <!-- Properties table -->
       <div v-if="selected.entity.properties?.length" class="detail-section">
         <div class="section-label">Properties</div>
-        <DataTable :value="selected.entity.properties" size="small" stripedRows class="props-table">
+        <DataTable :value="selected.entity.properties" class="props-table" size="small" stripedRows>
           <Column field="name" header="Name">
             <template #body="{ data }">
               <span class="prop-name-cell">{{ data.name }}</span>
@@ -94,22 +100,22 @@
           <Column header="Description" style="min-width: 10rem">
             <template #body="{ data }">
               <InputText
-                v-model="data.description"
-                placeholder="Add description…"
-                size="small"
-                fluid
-                @blur="() => savePropDescription(data, data.description)"
+                  v-model="data.description"
+                  fluid
+                  placeholder="Add description…"
+                  size="small"
+                  @blur="() => savePropDescription(data, data.description)"
               />
             </template>
           </Column>
           <Column header="Data source" style="min-width: 10rem">
             <template #body="{ data }">
               <InputText
-                v-model="data.dataSource"
-                placeholder="Source system…"
-                size="small"
-                fluid
-                @blur="() => savePropDataSource(data, data.dataSource)"
+                  v-model="data.dataSource"
+                  fluid
+                  placeholder="Source system…"
+                  size="small"
+                  @blur="() => savePropDataSource(data, data.dataSource)"
               />
             </template>
           </Column>
@@ -121,18 +127,20 @@
         <div class="section-label">Type parameters</div>
         <div class="type-params-hint">
           Parameterised: <code>{{ relDisplayName(selected.entity) }}</code>.
-          Examples: {{ selected.entity.instances?.slice(0, 3).join(', ') }}{{ selected.entity.instances?.length > 3 ? '…' : '' }}
+          Examples: {{
+            selected.entity.instances?.slice(0, 3).join(', ')
+          }}{{ selected.entity.instances?.length > 3 ? '…' : '' }}
         </div>
-        <DataTable :value="selected.entity.typeParameters" size="small" class="props-table" style="margin-top: 10px">
-          <Column field="position" header="Pos" style="width: 3rem" />
+        <DataTable :value="selected.entity.typeParameters" class="props-table" size="small" style="margin-top: 10px">
+          <Column field="position" header="Pos" style="width: 3rem"/>
           <Column header="Variable name" style="min-width: 8rem">
             <template #body="{ data }">
               <InputText
-                v-model="data.name"
-                :placeholder="'v' + (data.position + 1)"
-                size="small"
-                fluid
-                @blur="() => saveParamName(data, data.name)"
+                  v-model="data.name"
+                  :placeholder="'v' + (data.position + 1)"
+                  fluid
+                  size="small"
+                  @blur="() => saveParamName(data, data.name)"
               />
             </template>
           </Column>
@@ -144,11 +152,11 @@
           <Column header="Meaning">
             <template #body="{ data }">
               <InputText
-                v-model="data.description"
-                placeholder="Describe this parameter…"
-                size="small"
-                fluid
-                @blur="() => saveParamDescription(data, data.description)"
+                  v-model="data.description"
+                  fluid
+                  placeholder="Describe this parameter…"
+                  size="small"
+                  @blur="() => saveParamDescription(data, data.description)"
               />
             </template>
           </Column>
@@ -163,26 +171,26 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import {computed, ref, watch} from 'vue'
 import Listbox from 'primevue/listbox'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
-import { useSchemaStore } from '../stores/schema.js'
-import { formatCount, relDisplayName } from '../utils/format.js'
+import {useSchemaStore} from '../stores/schema.js'
+import {formatCount, relDisplayName} from '../utils/format.js'
 
 const store = useSchemaStore()
 
-const selected        = ref(null)   // { key, entity, isLabel }
+const selected = ref(null)   // { key, entity, isLabel }
 const editDescription = ref('')
-const editDataSource  = ref('')
+const editDataSource = ref('')
 
 const labelNameSet = computed(() => new Set(store.labels.map(l => l.name)))
 
 const entityGroups = computed(() => [
-  { label: 'Labels',        items: store.labels },
-  { label: 'Relationships', items: store.relationshipTypes }
+  {label: 'Labels', items: store.labels},
+  {label: 'Relationships', items: store.relationshipTypes}
 ])
 
 const selectedItem = ref(null)
@@ -199,7 +207,7 @@ watch(selectedItem, (item) => {
     isLabel
   }
   editDescription.value = item.description ?? ''
-  editDataSource.value  = item.dataSource  ?? ''
+  editDataSource.value = item.dataSource ?? ''
 })
 
 function saveDescription() {

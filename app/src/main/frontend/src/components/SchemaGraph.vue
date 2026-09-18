@@ -14,130 +14,133 @@
 -->
 <template>
   <div class="graph-root">
-  <VueFlow
-    :key="view.name"
-    :nodes="flowNodes"
-    :edges="flowEdges"
-    :node-types="nodeTypes"
-    :edge-types="edgeTypes"
-    :nodes-connectable="false"
-    :edges-updatable="false"
-    :snap-to-grid="true"
-    :snap-grid="[20, 20]"
-    ref="vfRef"
-    :min-zoom="0.05"
-    multi-selection-key-code="Shift"
-    @pane-ready="onPaneReady"
-    @nodes-initialized="onNodesInitialized"
-    @nodes-change="onNodesChange"
-    @node-drag-start="onNodeDragStart"
-    @node-drag="onNodeDrag"
-    @node-drag-stop="onNodeDragStop"
-    @node-click="onNodeClick"
-    @edge-click="onEdgeClick"
-    @pane-click="onPaneClick"
-    @node-context-menu="onNodeContextMenu"
-    @edge-context-menu="onEdgeContextMenu"
-  >
-    <Background pattern-color="#3a3d60" :gap="24" />
-    <Controls position="top-right" :show-interactive="false">
-      <template #control-fit-view>
-        <ControlButton title="Fit view" @click="fitViewWithLoops()">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
-               fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>
+    <VueFlow
+        :key="view.name"
+        ref="vfRef"
+        :edge-types="edgeTypes"
+        :edges="flowEdges"
+        :edges-updatable="false"
+        :min-zoom="0.05"
+        :node-types="nodeTypes"
+        :nodes="flowNodes"
+        :nodes-connectable="false"
+        :snap-grid="[20, 20]"
+        :snap-to-grid="true"
+        multi-selection-key-code="Shift"
+        @pane-ready="onPaneReady"
+        @nodes-initialized="onNodesInitialized"
+        @nodes-change="onNodesChange"
+        @node-drag-start="onNodeDragStart"
+        @node-drag="onNodeDrag"
+        @node-drag-stop="onNodeDragStop"
+        @node-click="onNodeClick"
+        @edge-click="onEdgeClick"
+        @pane-click="onPaneClick"
+        @node-context-menu="onNodeContextMenu"
+        @edge-context-menu="onEdgeContextMenu"
+    >
+      <Background :gap="24" pattern-color="#3a3d60"/>
+      <Controls :show-interactive="false" position="top-right">
+        <template #control-fit-view>
+          <ControlButton title="Fit view" @click="fitViewWithLoops()">
+            <svg fill="none" height="14" stroke="currentColor" stroke-linecap="round"
+                 stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="14" xmlns="http://www.w3.org/2000/svg">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>
+            </svg>
+          </ControlButton>
+        </template>
+        <ControlButton
+            :disabled="isLayingOut"
+            :title="isLayingOut ? 'Laying out…' : 'Auto-layout'"
+            @click="runAutoLayout"
+        >
+          <svg fill="none" height="14" stroke="currentColor" stroke-linecap="round"
+               stroke-linejoin="round" stroke-width="2.2" viewBox="0 0 24 24"
+               width="14" xmlns="http://www.w3.org/2000/svg">
+            <path d="M21.5 2v6h-6M2.5 22v-6h6"/>
+            <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
           </svg>
         </ControlButton>
-      </template>
-      <ControlButton
-        :title="isLayingOut ? 'Laying out…' : 'Auto-layout'"
-        :disabled="isLayingOut"
-        @click="runAutoLayout"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24"
-             fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21.5 2v6h-6M2.5 22v-6h6"/>
-          <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
-        </svg>
-      </ControlButton>
-      <select v-model="layoutAlgo" class="algo-select" title="Layout algorithm">
-        <option v-for="algo in LAYOUT_ALGOS" :key="algo.value" :value="algo.value">
-          {{ algo.label }}
-        </option>
-      </select>
-      <div v-if="layoutAlgo === 'layered'" class="direction-toggle">
-        <button :class="{ active: layoutDirection === 'TB' }" title="Top → Down" @click="layoutDirection = 'TB'">↓</button>
-        <button :class="{ active: layoutDirection === 'LR' }" title="Left → Right" @click="layoutDirection = 'LR'">→</button>
-      </div>
-    </Controls>
+        <select v-model="layoutAlgo" class="algo-select" title="Layout algorithm">
+          <option v-for="algo in LAYOUT_ALGOS" :key="algo.value" :value="algo.value">
+            {{ algo.label }}
+          </option>
+        </select>
+        <div v-if="layoutAlgo === 'layered'" class="direction-toggle">
+          <button :class="{ active: layoutDirection === 'TB' }" title="Top → Down" @click="layoutDirection = 'TB'">↓
+          </button>
+          <button :class="{ active: layoutDirection === 'LR' }" title="Left → Right" @click="layoutDirection = 'LR'">→
+          </button>
+        </div>
+      </Controls>
 
-    <Panel position="top-left" class="hierarchy-toolbar">
-      <span class="toolbar-label">Hierarchy</span>
-      <div class="toolbar-toggle">
-        <button
-          v-for="mode in HIERARCHY_MODES"
-          :key="mode.value"
-          :class="{ active: hierarchyMode === mode.value }"
-          @click="setHierarchyMode(mode.value)"
-        >{{ mode.label }}</button>
-      </div>
-    </Panel>
-  </VueFlow>
-  <ContextMenu ref="contextMenuRef" :model="contextMenuItems" />
+      <Panel class="hierarchy-toolbar" position="top-left">
+        <span class="toolbar-label">Hierarchy</span>
+        <div class="toolbar-toggle">
+          <button
+              v-for="mode in HIERARCHY_MODES"
+              :key="mode.value"
+              :class="{ active: hierarchyMode === mode.value }"
+              @click="setHierarchyMode(mode.value)"
+          >{{ mode.label }}
+          </button>
+        </div>
+      </Panel>
+    </VueFlow>
+    <ContextMenu ref="contextMenuRef" :model="contextMenuItems"/>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, provide, markRaw, nextTick } from 'vue'
-import { VueFlow, Panel, useVueFlow } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
-import { Controls, ControlButton } from '@vue-flow/controls'
+import {computed, markRaw, nextTick, provide, ref, watch} from 'vue'
+import {Panel, useVueFlow, VueFlow} from '@vue-flow/core'
+import {Background} from '@vue-flow/background'
+import {ControlButton, Controls} from '@vue-flow/controls'
 import LabelNode from './LabelNode.vue'
 import PolylineEdge from './PolylineEdge.vue'
 import InheritanceEdge from './InheritanceEdge.vue'
 import GroupNode from './GroupNode.vue'
-import { useSchemaStore } from '../stores/schema.js'
+import {useSchemaStore} from '../stores/schema.js'
 import ContextMenu from 'primevue/contextmenu'
-import { computeElkLayout } from '../composables/useElkLayout.js'
-import { computeAnchors }   from '../composables/useConnectionPoints.js'
-import { routeEdges }       from '../composables/useOrthogonalRouter.js'
-import { relDisplayName } from '../utils/format.js'
+import {computeElkLayout} from '../composables/useElkLayout.js'
+import {computeAnchors} from '../composables/useConnectionPoints.js'
+import {routeEdges} from '../composables/useOrthogonalRouter.js'
+import {relDisplayName} from '../utils/format.js'
 
 const props = defineProps({
-  view:       { type: Object,  required: true },
-  showCounts: { type: Boolean, default: true  }
+  view: {type: Object, required: true},
+  showCounts: {type: Boolean, default: true}
 })
 
 const emit = defineEmits(['select', 'multi-select'])
 
 const store = useSchemaStore()
-const nodeTypes = { labelNode: markRaw(LabelNode), groupNode: markRaw(GroupNode) }
-const edgeTypes = { polylineEdge: markRaw(PolylineEdge), inheritanceEdge: markRaw(InheritanceEdge) }
+const nodeTypes = {labelNode: markRaw(LabelNode), groupNode: markRaw(GroupNode)}
+const edgeTypes = {polylineEdge: markRaw(PolylineEdge), inheritanceEdge: markRaw(InheritanceEdge)}
 
 const HIERARCHY_MODES = [
-  { value: 'none',  label: 'None'  },
-  { value: 'edges', label: 'Edges' },
-  { value: 'boxes', label: 'Boxes' }
+  {value: 'none', label: 'None'},
+  {value: 'edges', label: 'Edges'},
+  {value: 'boxes', label: 'Boxes'}
 ]
 
 // ---- Snapshots ---------------------------------------------------------
 
 const savedPositions = ref({})
 const localWaypoints = ref({})
-const hierarchyMode  = ref('none')
-const isLayingOut    = ref(false)
+const hierarchyMode = ref('none')
+const isLayingOut = ref(false)
 
 const LAYOUT_ALGOS = [
-  { value: 'force',   label: 'Force'        },
-  { value: 'layered', label: 'Hierarchical' },
-  { value: 'tree',    label: 'Tree'         },
-  { value: 'stress',  label: 'Stress'       },
+  {value: 'force', label: 'Force'},
+  {value: 'layered', label: 'Hierarchical'},
+  {value: 'tree', label: 'Tree'},
+  {value: 'stress', label: 'Stress'},
 ]
-const layoutAlgo      = ref('force')
+const layoutAlgo = ref('force')
 const layoutDirection = ref('LR')
 
-const contextMenuRef   = ref(null)
+const contextMenuRef = ref(null)
 const contextMenuItems = ref([])
 
 // Views loaded from disk keep their stored routes so hand-placed bends are not
@@ -146,12 +149,12 @@ const contextMenuItems = ref([])
 let _routedOnce = false
 
 watch(() => props.view.name, () => {
-  savedPositions.value = Object.assign({}, props.view.layout?.nodes         ?? {})
+  savedPositions.value = Object.assign({}, props.view.layout?.nodes ?? {})
   localWaypoints.value = Object.assign({}, props.view.layout?.edgeWaypoints ?? {})
-  hierarchyMode.value  = props.view.layout?.hierarchyMode ?? 'none'
+  hierarchyMode.value = props.view.layout?.hierarchyMode ?? 'none'
   layoutDirection.value = props.view.layout?.routeDirection ?? 'LR'
   _routedOnce = false
-}, { immediate: true })
+}, {immediate: true})
 
 provide('showCounts', computed(() => props.showCounts))
 provide('localWaypoints', localWaypoints)
@@ -161,6 +164,7 @@ provide('setWaypoints', (edgeId, waypoints) => {
   props.view.layout.edgeWaypoints[edgeId] = waypoints
   debouncedSave()
 })
+
 function clearRelWaypoints(relName) {
   const prefix = `${relName}--`
   for (const edgeId of Object.keys(localWaypoints.value)) {
@@ -172,6 +176,7 @@ function clearRelWaypoints(relName) {
   }
   debouncedSave()
 }
+
 provide('clearRelWaypoints', clearRelWaypoints)
 
 // ---- Hierarchy mode ------------------------------------------------
@@ -183,7 +188,7 @@ function setHierarchyMode(mode) {
     // even those never dragged.  flowNodes.value still reflects the None-mode layout here.
     for (const node of flowNodes.value) {
       if (!savedPositions.value[node.id]) {
-        savedPositions.value[node.id] = { x: node.position.x, y: node.position.y }
+        savedPositions.value[node.id] = {x: node.position.x, y: node.position.y}
       }
     }
   }
@@ -213,9 +218,9 @@ const parentChildMap = computed(() => {
 
 function ensureLayout() {
   if (!props.view.layout) {
-    props.view.layout = { nodes: {}, edgeWaypoints: {}, zoom: 1.0, panX: 0.0, panY: 0.0 }
+    props.view.layout = {nodes: {}, edgeWaypoints: {}, zoom: 1.0, panX: 0.0, panY: 0.0}
   }
-  props.view.layout.nodes         = props.view.layout.nodes         ?? {}
+  props.view.layout.nodes = props.view.layout.nodes ?? {}
   props.view.layout.edgeWaypoints = props.view.layout.edgeWaypoints ?? {}
 }
 
@@ -244,21 +249,21 @@ const UNIQUE_CONSTRAINT_TYPES = new Set([
 function annotateProps(entityName, propNames) {
   if (!propNames?.length) return []
   const allConstraints = store.constraints
-  const allIndexes     = store.indexes
+  const allIndexes = store.indexes
   return propNames.map(name => {
     const hasConstraint = allConstraints.some(c =>
-      UNIQUE_CONSTRAINT_TYPES.has(c.type) &&
-      c.labelsOrTypes.includes(entityName) &&
-      c.properties.includes(name)
+        UNIQUE_CONSTRAINT_TYPES.has(c.type) &&
+        c.labelsOrTypes.includes(entityName) &&
+        c.properties.includes(name)
     )
-    if (hasConstraint) return { name, marker: 'constrained' }
+    if (hasConstraint) return {name, marker: 'constrained'}
     const hasIndex = allIndexes.some(idx =>
-      idx.type !== 'LOOKUP' &&
-      idx.state === 'ONLINE' &&
-      idx.labelsOrTypes.includes(entityName) &&
-      idx.properties.includes(name)
+        idx.type !== 'LOOKUP' &&
+        idx.state === 'ONLINE' &&
+        idx.labelsOrTypes.includes(entityName) &&
+        idx.properties.includes(name)
     )
-    return { name, marker: hasIndex ? 'indexed' : null }
+    return {name, marker: hasIndex ? 'indexed' : null}
   })
 }
 
@@ -302,17 +307,17 @@ const flowNodes = computed(() => {
     return labels.map((label, i) => {
       const saved = savedPositions.value[label.name]
       return {
-        id:       label.name,
-        type:     'labelNode',
-        position: saved ? { x: saved.x, y: saved.y } : gridPosition(i, labels.length),
-        data:     {
+        id: label.name,
+        type: 'labelNode',
+        position: saved ? {x: saved.x, y: saved.y} : gridPosition(i, labels.length),
+        data: {
           label,
-          chipTags:             chipTagsByEntity[label.name] ?? [],
+          chipTags: chipTagsByEntity[label.name] ?? [],
           annotatedDisplayProps: annotateProps(label.name, label.displayProperties),
         },
         // Reset width/height — when switching out of boxes mode, Vue Flow keeps
         // the wrapper's previously-applied width/height from the groupNode style.
-        style:    { width: 'auto', height: 'auto' }
+        style: {width: 'auto', height: 'auto'}
       }
     })
   }
@@ -322,11 +327,11 @@ const flowNodes = computed(() => {
   // Relationship edges are rerouted to the GroupNode in flowEdges, so the GroupNode
   // id must match the parent label name — which it does.
   const parentNames = new Set(parentChildMap.value.keys())
-  const PAD_L      = 14   // small left margin — child appears left-aligned in the container
-  const PAD_R      = 36
-  const PAD_T      = 14   // gap between last section and first child
-  const PAD_B      = 20
-  const HEADER_H   = 38   // approximate rendered height of the header row
+  const PAD_L = 14   // small left margin — child appears left-aligned in the container
+  const PAD_R = 36
+  const PAD_T = 14   // gap between last section and first child
+  const PAD_B = 20
+  const HEADER_H = 38   // approximate rendered height of the header row
   const PROP_ROW_H = 21   // row pitch: 18px height + 3px gap (matches LabelNode CSS)
 
   return labels.map((label, i) => {
@@ -334,43 +339,53 @@ const flowNodes = computed(() => {
 
     if (parentNames.has(label.name)) {
       // Extra vertical space above children for the header and any displayProperties.
-      const propsH    = (label.displayProperties?.length ?? 0) * PROP_ROW_H
+      const propsH = (label.displayProperties?.length ?? 0) * PROP_ROW_H
       const topOffset = HEADER_H + propsH + PAD_T
 
       const childBounds = (parentChildMap.value.get(label.name) ?? [])
-        .map(n => {
-          const pos  = savedPositions.value[n]
-          const dims = nodeDimensions.value[n]
-          return pos ? { x: pos.x, y: pos.y, w: dims?.width ?? 160, h: dims?.height ?? 80 } : null
-        })
-        .filter(Boolean)
+          .map(n => {
+            const pos = savedPositions.value[n]
+            const dims = nodeDimensions.value[n]
+            return pos ? {x: pos.x, y: pos.y, w: dims?.width ?? 160, h: dims?.height ?? 80} : null
+          })
+          .filter(Boolean)
 
       if (childBounds.length > 0) {
         const minX = Math.min(...childBounds.map(p => p.x)) - PAD_L
         const minY = Math.min(...childBounds.map(p => p.y)) - topOffset
         const maxX = Math.max(...childBounds.map(p => p.x + p.w)) + PAD_R
         const maxY = Math.max(...childBounds.map(p => p.y + p.h)) + PAD_B
-        const groupWidth  = Math.max(maxX - minX, 200)
+        const groupWidth = Math.max(maxX - minX, 200)
         const groupHeight = Math.max(maxY - minY, 80)
         return {
-          id:         label.name,
-          type:       'groupNode',
-          position:   { x: minX, y: minY },
-          style:      { width: `${groupWidth}px`, height: `${groupHeight}px` },
-          data:       { label, groupWidth, groupHeight, chipTags: chipTagsByEntity[label.name] ?? [], annotatedDisplayProps: annotateProps(label.name, label.displayProperties) },
-          zIndex:     0,
+          id: label.name,
+          type: 'groupNode',
+          position: {x: minX, y: minY},
+          style: {width: `${groupWidth}px`, height: `${groupHeight}px`},
+          data: {
+            label,
+            groupWidth,
+            groupHeight,
+            chipTags: chipTagsByEntity[label.name] ?? [],
+            annotatedDisplayProps: annotateProps(label.name, label.displayProperties)
+          },
+          zIndex: 0,
           selectable: true,
-          draggable:  true
+          draggable: true
         }
       }
     }
 
     return {
-      id:       label.name,
-      type:     'labelNode',
-      position: saved ? { x: saved.x, y: saved.y } : gridPosition(i, labels.length),
-      data:     { label, chipTags: chipTagsByEntity[label.name] ?? [], annotatedDisplayProps: annotateProps(label.name, label.displayProperties) },
-      zIndex:   1001
+      id: label.name,
+      type: 'labelNode',
+      position: saved ? {x: saved.x, y: saved.y} : gridPosition(i, labels.length),
+      data: {
+        label,
+        chipTags: chipTagsByEntity[label.name] ?? [],
+        annotatedDisplayProps: annotateProps(label.name, label.displayProperties)
+      },
+      zIndex: 1001
     }
   })
 })
@@ -401,14 +416,21 @@ const flowEdges = computed(() => {
       for (const startLabel of conn.startLabels.filter(l => viewLabelSet.has(l))) {
         for (const endLabel of conn.endLabels.filter(l => viewLabelSet.has(l))) {
           const effectiveStart = childToParent.get(startLabel) ?? startLabel
-          const effectiveEnd   = childToParent.get(endLabel)   ?? endLabel
+          const effectiveEnd = childToParent.get(endLabel) ?? endLabel
           // Skip only when box-mode remapping collapsed two *different* labels onto the same
           // group node. Genuine self-loops (start === end already) must pass through.
           if (effectiveStart === effectiveEnd && startLabel !== endLabel) continue
           const key = `${relName}|${effectiveStart}|${effectiveEnd}`
           if (seen.has(key)) continue
           seen.add(key)
-          candidates.push({ relName, displayName: relDisplayName(rel), start: effectiveStart, end: effectiveEnd, displayProperties: rel.displayProperties ?? [], annotatedDisplayProps: annotateProps(relName, rel.displayProperties) })
+          candidates.push({
+            relName,
+            displayName: relDisplayName(rel),
+            start: effectiveStart,
+            end: effectiveEnd,
+            displayProperties: rel.displayProperties ?? [],
+            annotatedDisplayProps: annotateProps(relName, rel.displayProperties)
+          })
         }
       }
     }
@@ -418,12 +440,12 @@ const flowEdges = computed(() => {
   for (const c of candidates) {
     const sorted = [c.start, c.end].sort()
     const key = sorted.join('||')
-    ;(groups[key] ??= { canonical: sorted[0], items: [] }).items.push(c)
+    ;(groups[key] ??= {canonical: sorted[0], items: []}).items.push(c)
   }
 
   const SPACING = 50
   const edges = []
-  for (const { canonical, items: group } of Object.values(groups)) {
+  for (const {canonical, items: group} of Object.values(groups)) {
     const n = group.length
 
     // Pre-compute the shared lbw for self-loops in this group so that all loops
@@ -432,13 +454,13 @@ const flowEdges = computed(() => {
     // equal spacing between stacked loops on right/left sides.
     const selfLoops = group.filter(c => c.start === c.end)
     const sharedSelfLoopLbw = selfLoops.length > 0
-      ? Math.max(...selfLoops.map(c => Math.max(
-          c.displayName.length * 7.5 + 12,
-          ...(c.displayProperties.length
-              ? c.displayProperties.map(p => p.length * 6.5 + 12)
-              : [0])
+        ? Math.max(...selfLoops.map(c => Math.max(
+            c.displayName.length * 7.5 + 12,
+            ...(c.displayProperties.length
+                ? c.displayProperties.map(p => p.length * 6.5 + 12)
+                : [0])
         )))
-      : null
+        : null
 
     // Badge staggering counts only the edges the router actually pairs up,
     // which excludes self-loops — they are placed around their own node.
@@ -457,15 +479,15 @@ const flowEdges = computed(() => {
       // from the node geometry and the edge's own bend points, so pinning them
       // to a fixed side would only fight the route.
       edges.push({
-        id:     `${c.relName}--${c.start}--${c.end}`,
+        id: `${c.relName}--${c.start}--${c.end}`,
         source: c.start,
         target: c.end,
-        type:   'polylineEdge',
-        data:   {
+        type: 'polylineEdge',
+        data: {
           label: c.displayName, parallelOffset,
-          selfLoopIndex:      isSelf ? idx : undefined,
-          sharedSelfLoopLbw:  isSelf ? sharedSelfLoopLbw : undefined,
-          displayProperties:    c.displayProperties,
+          selfLoopIndex: isSelf ? idx : undefined,
+          sharedSelfLoopLbw: isSelf ? sharedSelfLoopLbw : undefined,
+          displayProperties: c.displayProperties,
           annotatedDisplayProps: c.annotatedDisplayProps,
           // Position within the group of edges joining this pair of labels.
           // PolylineEdge staggers the badges along the run so they do not
@@ -484,11 +506,11 @@ const flowEdges = computed(() => {
       for (const childName of childNames) {
         if (!viewLabelSet.has(childName)) continue
         edges.push({
-          id:     `__extends__${childName}`,
+          id: `__extends__${childName}`,
           source: childName,
           target: parentName,
-          type:   'inheritanceEdge',
-          data:   {}
+          type: 'inheritanceEdge',
+          data: {}
         })
       }
     }
@@ -501,13 +523,13 @@ const flowEdges = computed(() => {
   // points; this governs hand-placed nodes and the position-only algorithms.
   const nodeGeom = new Map()
   for (const node of flowNodes.value) {
-    const w = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width  ?? 160
+    const w = node.data?.groupWidth ?? nodeDimensions.value[node.id]?.width ?? 160
     const h = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height ?? 80
-    nodeGeom.set(node.id, { cx: node.position.x + w / 2, cy: node.position.y + h / 2, w, h })
+    nodeGeom.set(node.id, {cx: node.position.x + w / 2, cy: node.position.y + h / 2, w, h})
   }
   const anchors = computeAnchors(
-    nodeGeom,
-    edges.map(e => ({ id: e.id, source: e.source, target: e.target, isSelfLoop: e.source === e.target }))
+      nodeGeom,
+      edges.map(e => ({id: e.id, source: e.source, target: e.target, isSelfLoop: e.source === e.target}))
   )
   for (const edge of edges) {
     const anchor = anchors.get(edge.id)
@@ -522,6 +544,7 @@ const flowEdges = computed(() => {
 // ---- Save --------------------------------------------------------------
 
 let saveTimer = null
+
 function debouncedSave() {
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => store.markEdited(), 600)
@@ -531,7 +554,7 @@ function onNodesChange(changes) {
   let measured = false
   for (const change of changes) {
     if (change.type === 'dimensions' && change.dimensions) {
-      nodeDimensions.value[change.id] = { width: change.dimensions.width, height: change.dimensions.height }
+      nodeDimensions.value[change.id] = {width: change.dimensions.width, height: change.dimensions.height}
       measured = true
     }
   }
@@ -545,36 +568,36 @@ function onNodesChange(changes) {
 // Snapshot taken at drag-start so onNodeDrag can compute exact deltas.
 const groupDragSnapshot = ref(null)
 
-function onNodeDragStart({ node }) {
+function onNodeDragStart({node}) {
   if (hierarchyMode.value !== 'boxes' || !parentChildMap.value.has(node.id)) return
   const children = parentChildMap.value.get(node.id) ?? []
   const childPositions = {}
   for (const name of children) {
     const pos = savedPositions.value[name]
-    if (pos) childPositions[name] = { x: pos.x, y: pos.y }
+    if (pos) childPositions[name] = {x: pos.x, y: pos.y}
   }
   groupDragSnapshot.value = {
-    groupId:  node.id,
+    groupId: node.id,
     naturalX: node.position.x,
     naturalY: node.position.y,
     childPositions
   }
 }
 
-function onNodeDrag({ node }) {
+function onNodeDrag({node}) {
   const snap = groupDragSnapshot.value
   if (!snap || snap.groupId !== node.id) return
   const dx = node.position.x - snap.naturalX
   const dy = node.position.y - snap.naturalY
   for (const [name, startPos] of Object.entries(snap.childPositions)) {
-    savedPositions.value[name] = { x: Math.round(startPos.x + dx), y: Math.round(startPos.y + dy) }
+    savedPositions.value[name] = {x: Math.round(startPos.x + dx), y: Math.round(startPos.y + dy)}
   }
 }
 
 // Snaps the dropped node's centre Y to the nearest other node's centre Y if within this threshold.
 const CENTRE_SNAP_PX = 12
 
-function onNodeDragStop({ node }) {
+function onNodeDragStop({node}) {
   ensureLayout()
 
   if (hierarchyMode.value === 'boxes' && parentChildMap.value.has(node.id)) {
@@ -583,9 +606,9 @@ function onNodeDragStop({ node }) {
       const dx = node.position.x - snap.naturalX
       const dy = node.position.y - snap.naturalY
       for (const [name, startPos] of Object.entries(snap.childPositions)) {
-        const newPos = { x: Math.round(startPos.x + dx), y: Math.round(startPos.y + dy) }
+        const newPos = {x: Math.round(startPos.x + dx), y: Math.round(startPos.y + dy)}
         props.view.layout.nodes[name] = newPos
-        savedPositions.value[name]    = newPos
+        savedPositions.value[name] = newPos
       }
     } else {
       // No snapshot (drag started before boxes mode was active) — commit current state.
@@ -601,7 +624,7 @@ function onNodeDragStop({ node }) {
 
   // LabelNode drag: record position, then centre-snap if close to another node's centre Y.
   const nodeH = node.dimensions?.height
-  let pos = { x: node.position.x, y: node.position.y }
+  let pos = {x: node.position.x, y: node.position.y}
 
   if (nodeH) {
     const centreY = pos.y + nodeH / 2
@@ -611,7 +634,7 @@ function onNodeDragStop({ node }) {
       if (!otherH) continue
       const otherCentreY = otherSaved.y + otherH / 2
       if (Math.abs(centreY - otherCentreY) <= CENTRE_SNAP_PX) {
-        pos = { x: pos.x, y: Math.round(otherCentreY - nodeH / 2) }
+        pos = {x: pos.x, y: Math.round(otherCentreY - nodeH / 2)}
         break
       }
     }
@@ -620,7 +643,7 @@ function onNodeDragStop({ node }) {
   props.view.layout.nodes[node.id] = pos
   savedPositions.value[node.id] = pos
   if (node.dimensions) {
-    nodeDimensions.value[node.id] = { width: node.dimensions.width, height: node.dimensions.height }
+    nodeDimensions.value[node.id] = {width: node.dimensions.width, height: node.dimensions.height}
   }
   // The node stays exactly where it was dropped. Only the edges are redrawn.
   requestRouting()
@@ -646,9 +669,9 @@ function findPlacement(labelName) {
   // Build occupied bounding boxes: existing nodes + self-loop extents + stored waypoints
   const occupied = []
   for (const [id, pos] of Object.entries(savedPositions.value)) {
-    const w = nodeDimensions.value[id]?.width  ?? 220
+    const w = nodeDimensions.value[id]?.width ?? 220
     const h = nodeDimensions.value[id]?.height ?? 50
-    occupied.push({ x1: pos.x - MARGIN, y1: pos.y - MARGIN, x2: pos.x + w + MARGIN, y2: pos.y + h + MARGIN })
+    occupied.push({x1: pos.x - MARGIN, y1: pos.y - MARGIN, x2: pos.x + w + MARGIN, y2: pos.y + h + MARGIN})
     if (selfLoopNodes.has(id)) {
       occupied.push({
         x1: pos.x - LOOP_EXTENT, y1: pos.y - LOOP_EXTENT,
@@ -657,7 +680,7 @@ function findPlacement(labelName) {
     }
   }
   for (const wps of Object.values(props.view.layout?.edgeWaypoints ?? {})) {
-    for (const wp of wps) occupied.push({ x1: wp.x - 40, y1: wp.y - 40, x2: wp.x + 40, y2: wp.y + 40 })
+    for (const wp of wps) occupied.push({x1: wp.x - 40, y1: wp.y - 40, x2: wp.x + 40, y2: wp.y + 40})
   }
 
   // Prefer y near schema-adjacent labels already on the canvas
@@ -665,7 +688,7 @@ function findPlacement(labelName) {
   for (const rel of store.relationshipTypes) {
     for (const conn of (rel.connections ?? [])) {
       const peers = conn.startLabels.includes(labelName) ? conn.endLabels
-                  : conn.endLabels.includes(labelName)   ? conn.startLabels : []
+          : conn.endLabels.includes(labelName) ? conn.startLabels : []
       for (const peer of peers) {
         const p = savedPositions.value[peer]
         if (p && peer !== labelName) relatedPositions.push(p)
@@ -676,8 +699,8 @@ function findPlacement(labelName) {
   const positions = Object.values(savedPositions.value)
   const refPositions = relatedPositions.length > 0 ? relatedPositions : positions
   const startY = refPositions.length > 0
-    ? Math.round(refPositions.reduce((s, p) => s + p.y, 0) / refPositions.length / 20) * 20
-    : 0
+      ? Math.round(refPositions.reduce((s, p) => s + p.y, 0) / refPositions.length / 20) * 20
+      : 0
 
   // Start x beyond the rightmost occupied content (including self-loop extents and waypoints)
   let maxRight = 0
@@ -704,10 +727,10 @@ function findPlacement(labelName) {
   for (const dy of [0, -140, 140, -280, 280, -420, 420]) {
     for (const dx of dxOffsets) {
       const x = startX + dx, y = startY + dy
-      if (!overlaps(x, y)) return { x: Math.round(x), y: Math.round(y) }
+      if (!overlaps(x, y)) return {x: Math.round(x), y: Math.round(y)}
     }
   }
-  return { x: Math.round(maxRight + 300), y: Math.round(startY) }
+  return {x: Math.round(maxRight + 300), y: Math.round(startY)}
 }
 
 /**
@@ -735,18 +758,18 @@ function buildLayoutGraph() {
     for (const childName of parentChildMap.value.get(groupId) ?? []) grouped.add(childName)
   }
 
-  const topLevel  = flowNodes.value.filter(node => !grouped.has(node.id))
-  const nodeIds   = new Set(topLevel.map(node => node.id))
+  const topLevel = flowNodes.value.filter(node => !grouped.has(node.id))
+  const nodeIds = new Set(topLevel.map(node => node.id))
   const positions = {}
   const dimensions = {}
   const unmeasured = []
 
   for (const node of topLevel) {
-    positions[node.id] = { x: node.position.x, y: node.position.y }
-    const width  = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width
+    positions[node.id] = {x: node.position.x, y: node.position.y}
+    const width = node.data?.groupWidth ?? nodeDimensions.value[node.id]?.width
     const height = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height
     if (width && height) {
-      dimensions[node.id] = { width, height }
+      dimensions[node.id] = {width, height}
     } else {
       unmeasured.push(node.id)
     }
@@ -755,9 +778,9 @@ function buildLayoutGraph() {
   const edges = flowEdges.value
       .filter(edge => edge.source !== edge.target)
       .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target))
-      .map(edge => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.data?.label }))
+      .map(edge => ({id: edge.id, source: edge.source, target: edge.target, label: edge.data?.label}))
 
-  return { nodes: topLevel.map(node => ({ id: node.id })), edges, dimensions, positions, unmeasured, groupIds }
+  return {nodes: topLevel.map(node => ({id: node.id})), edges, dimensions, positions, unmeasured, groupIds}
 }
 
 /**
@@ -777,12 +800,12 @@ function applyLayoutPositions(newPositions, graph, onlyNodeId = null) {
       for (const childName of parentChildMap.value.get(id) ?? []) {
         const current = savedPositions.value[childName]
         if (!current) continue
-        const moved = { x: Math.round(current.x + dx), y: Math.round(current.y + dy) }
-        savedPositions.value[childName]    = moved
+        const moved = {x: Math.round(current.x + dx), y: Math.round(current.y + dy)}
+        savedPositions.value[childName] = moved
         props.view.layout.nodes[childName] = moved
       }
     } else {
-      savedPositions.value[id]    = pos
+      savedPositions.value[id] = pos
       props.view.layout.nodes[id] = pos
     }
   }
@@ -804,16 +827,16 @@ async function runAutoLayout() {
 
   isLayingOut.value = true
   try {
-    const { nodes: newPositions } = await computeElkLayout(
+    const {nodes: newPositions} = await computeElkLayout(
         graph.nodes, graph.edges, graph.dimensions, layoutAlgo.value,
-        { direction: layoutDirection.value })
+        {direction: layoutDirection.value})
 
     ensureLayout()
     applyLayoutPositions(newPositions, graph)
 
     // Self-loops revert to their auto-placed geometry; everything else is
     // routed fresh over the new positions.
-    localWaypoints.value            = {}
+    localWaypoints.value = {}
     props.view.layout.edgeWaypoints = {}
     props.view.layout.routeDirection = layoutAlgo.value === 'layered' ? layoutDirection.value : null
 
@@ -837,10 +860,10 @@ function renderedBoxes(skip = new Set()) {
   const boxes = {}
   for (const node of flowNodes.value) {
     if (skip.has(node.id)) continue
-    const width  = node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width
+    const width = node.data?.groupWidth ?? nodeDimensions.value[node.id]?.width
     const height = node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height
     if (width && height) {
-      boxes[node.id] = { x: node.position.x, y: node.position.y, width, height }
+      boxes[node.id] = {x: node.position.x, y: node.position.y, width, height}
     }
   }
   return boxes
@@ -871,7 +894,7 @@ function routeAllEdges() {
 
   const edges = flowEdges.value
       .filter(edge => edge.source !== edge.target)
-      .map(edge => ({ id: edge.id, source: edge.source, target: edge.target }))
+      .map(edge => ({id: edge.id, source: edge.source, target: edge.target}))
 
   const routes = edges.length > 0 ? routeEdges(boxes, edges) : {}
 
@@ -883,8 +906,8 @@ function routeAllEdges() {
     if (stored) loops[edge.id] = stored
   }
 
-  localWaypoints.value            = { ...loops, ...routes }
-  props.view.layout.edgeWaypoints = { ...loops, ...routes }
+  localWaypoints.value = {...loops, ...routes}
+  props.view.layout.edgeWaypoints = {...loops, ...routes}
   debouncedSave()
   return true
 }
@@ -928,7 +951,7 @@ function afterLabelAdded(labelName) {
   ensureLayout()
   if (!savedPositions.value[labelName]) {
     const pos = findPlacement(labelName)
-    savedPositions.value[labelName]    = pos
+    savedPositions.value[labelName] = pos
     props.view.layout.nodes[labelName] = pos
   }
   const labelSet = new Set(props.view.labels)
@@ -954,12 +977,12 @@ function addLabelToView(labelName) {
 // SchemaGraph is the parent of VueFlow; useVueFlow() here creates a separate empty store
 // (inject(VueFlow) cannot reach what a child provides). Node-lookup and viewport operations
 // use vfRef — a template ref on <VueFlow> that gives the correctly-scoped store directly.
-const { getSelectedNodes } = useVueFlow()
+const {getSelectedNodes} = useVueFlow()
 const vfRef = ref(null)
 
 // Plain booleans (not reactive refs) avoid reactive-dependency issues in production.
-let _paneReady   = false
-let _nodesReady  = false
+let _paneReady = false
+let _nodesReady = false
 let _initFitDone = false
 
 function _attemptInitFit() {
@@ -969,8 +992,15 @@ function _attemptInitFit() {
   fitViewWithLoops()
 }
 
-function onPaneReady()        { _paneReady  = true; _attemptInitFit() }
-function onNodesInitialized() { _nodesReady = true; _attemptInitFit() }
+function onPaneReady() {
+  _paneReady = true;
+  _attemptInitFit()
+}
+
+function onNodesInitialized() {
+  _nodesReady = true;
+  _attemptInitFit()
+}
 
 /**
  * Returns the bounding box of a single auto-placed self-loop edge. All self-loops
@@ -986,13 +1016,13 @@ function onNodesInitialized() { _nodesReady = true; _attemptInitFit() }
 function selfLoopBounds(source, selfLoopIndex, label, sharedLbw) {
   const node = vfRef.value?.findNode?.(source)
   if (!node) return null
-  const w    = node.dimensions?.width  ?? 160
-  const h    = node.dimensions?.height ?? 40
-  const cx   = node.position.x + w / 2
-  const cy   = node.position.y + h / 2
+  const w = node.dimensions?.width ?? 160
+  const h = node.dimensions?.height ?? 40
+  const cx = node.position.x + w / 2
+  const cy = node.position.y + h / 2
   const halfH = h / 2
-  const lbw  = sharedLbw ?? ((label?.length ?? 4) * 7.5 + 12)
-  const lbh  = 18
+  const lbw = sharedLbw ?? ((label?.length ?? 4) * 7.5 + 12)
+  const lbh = 18
   const STUB = 20
   // Mirror the right-side geometry from PolylineEdge's loopWaypointsForSide.
   // GAP_H uses lbh + 10 (constant) so spacing matches top/bottom and is equal across loops.
@@ -1025,7 +1055,7 @@ function fitViewWithLoops(padding = 0.05) {
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const node of nodes) {
-    const w = node.dimensions?.width  ?? 160
+    const w = node.dimensions?.width ?? 160
     const h = node.dimensions?.height ?? 40
     minX = Math.min(minX, node.position.x)
     minY = Math.min(minY, node.position.y)
@@ -1066,13 +1096,13 @@ function fitViewWithLoops(padding = 0.05) {
   if (contentW <= 0 || contentH <= 0) return
 
   const rawZoom = Math.min(
-    (vw * (1 - 2 * padding)) / contentW,
-    (vh * (1 - 2 * padding)) / contentH
+      (vw * (1 - 2 * padding)) / contentW,
+      (vh * (1 - 2 * padding)) / contentH
   )
   const zoom = Math.min(Math.max(rawZoom, vf.minZoom ?? 0.05), vf.maxZoom ?? 2)
   const centerX = (minX + maxX) / 2
   const centerY = (minY + maxY) / 2
-  vf.setViewport({ x: vw / 2 - centerX * zoom, y: vh / 2 - centerY * zoom, zoom })
+  vf.setViewport({x: vw / 2 - centerX * zoom, y: vh / 2 - centerY * zoom, zoom})
 }
 
 // Propagate multi-selection state to parent after Vue Flow commits selection changes.
@@ -1093,25 +1123,25 @@ function selectNode(labelName) {
   if (node) node.selected = true
 }
 
-defineExpose({ addLabelToView, afterLabelAdded, clearRelWaypoints, selectNode, clearSelection, fitViewWithLoops })
+defineExpose({addLabelToView, afterLabelAdded, clearRelWaypoints, selectNode, clearSelection, fitViewWithLoops})
 
 // ---- Selection ---------------------------------------------------------
 
-function onNodeClick({ node, event }) {
+function onNodeClick({node, event}) {
   // The getSelectedNodes watcher handles multi-select emission.
   // For a plain (non-shift) click, also open the annotation panel.
   if (!event.shiftKey) {
     const label = store.labels.find(l => l.name === node.id)
-    if (label) emit('select', { entity: label, isLabel: true })
+    if (label) emit('select', {entity: label, isLabel: true})
   }
 }
 
-function onEdgeClick({ edge }) {
+function onEdgeClick({edge}) {
   if (edge.id.startsWith('__extends__')) return
   const rel = store.relationshipTypes.find(r => r.name === edge.data?.label)
   if (rel) {
     emit('multi-select', [])
-    emit('select', { entity: rel, isLabel: false })
+    emit('select', {entity: rel, isLabel: false})
   }
 }
 
@@ -1146,7 +1176,7 @@ function connectedPeerGroups(labelName, viewLabels, allRelTypes, entityNames) {
         }
       }
     }
-    if (peers.size > 0) groups.push({ relName: rel.name, peers: [...peers].sort() })
+    if (peers.size > 0) groups.push({relName: rel.name, peers: [...peers].sort()})
   }
   return groups
 }
@@ -1155,8 +1185,8 @@ function connectedPeerGroups(labelName, viewLabels, allRelTypes, entityNames) {
 // freshly placed boxes from landing on top of each other.
 const EST_NODE_W = 200
 const EST_NODE_H = 90
-const RING_GAP   = 80
-const GRID        = 20
+const RING_GAP = 80
+const GRID = 20
 
 /**
  * Places newly added peers on a ring around the node they were added from.
@@ -1174,7 +1204,7 @@ function placeAroundAnchor(anchorId, peers) {
   const anchor = flowNodes.value.find(node => node.id === anchorId)
   if (!anchor) return false
 
-  const anchorW = anchor.data?.groupWidth  ?? nodeDimensions.value[anchorId]?.width  ?? EST_NODE_W
+  const anchorW = anchor.data?.groupWidth ?? nodeDimensions.value[anchorId]?.width ?? EST_NODE_W
   const anchorH = anchor.data?.groupHeight ?? nodeDimensions.value[anchorId]?.height ?? EST_NODE_H
   const centreX = anchor.position.x + anchorW / 2
   const centreY = anchor.position.y + anchorH / 2
@@ -1182,7 +1212,7 @@ function placeAroundAnchor(anchorId, peers) {
   const occupied = flowNodes.value.map(node => ({
     x: node.position.x,
     y: node.position.y,
-    w: node.data?.groupWidth  ?? nodeDimensions.value[node.id]?.width  ?? EST_NODE_W,
+    w: node.data?.groupWidth ?? nodeDimensions.value[node.id]?.width ?? EST_NODE_W,
     h: node.data?.groupHeight ?? nodeDimensions.value[node.id]?.height ?? EST_NODE_H,
   }))
 
@@ -1205,14 +1235,17 @@ function placeAroundAnchor(anchorId, peers) {
         const radius = spread * factor
         const x = snap(centreX + Math.cos(angle) * radius - EST_NODE_W / 2)
         const y = snap(centreY + Math.sin(angle) * radius - EST_NODE_H / 2)
-        if (!overlaps(x, y)) { placed = { x, y }; break }
+        if (!overlaps(x, y)) {
+          placed = {x, y};
+          break
+        }
       }
       if (placed) break
     }
     if (!placed) return
-    savedPositions.value[peer]    = placed
+    savedPositions.value[peer] = placed
     props.view.layout.nodes[peer] = placed
-    occupied.push({ x: placed.x, y: placed.y, w: EST_NODE_W, h: EST_NODE_H })
+    occupied.push({x: placed.x, y: placed.y, w: EST_NODE_W, h: EST_NODE_H})
   })
   return true
 }
@@ -1227,24 +1260,24 @@ function addAllConnected(peers, anchorId) {
   peers.forEach(addLabelToView)
 }
 
-function onNodeContextMenu({ node, event }) {
+function onNodeContextMenu({node, event}) {
   event.preventDefault()
   const labelName = node.id
   const entityNames = new Set(
-    store.labels.filter(l => !l.role || l.role === 'ENTITY').map(l => l.name)
+      store.labels.filter(l => !l.role || l.role === 'ENTITY').map(l => l.name)
   )
   const groups = connectedPeerGroups(labelName, props.view.labels, store.relationshipTypes, entityNames)
   const connectedItem = groups.length > 0
-    ? {
+      ? {
         label: 'Add Connected…',
-        items: groups.map(({ relName, peers }) => ({
+        items: groups.map(({relName, peers}) => ({
           label: relName,
           items: [
             {
               label: `Add all (${peers.length} label${peers.length === 1 ? '' : 's'})`,
               command: () => addAllConnected(peers, labelName)
             },
-            { separator: true },
+            {separator: true},
             ...peers.map(peer => ({
               label: peer,
               command: () => addConnected(peer, labelName)
@@ -1252,7 +1285,7 @@ function onNodeContextMenu({ node, event }) {
           ]
         }))
       }
-    : { label: 'Add Connected…', disabled: true }
+      : {label: 'Add Connected…', disabled: true}
 
   contextMenuItems.value = [
     {
@@ -1284,7 +1317,7 @@ function onNodeContextMenu({ node, event }) {
   contextMenuRef.value.show(event)
 }
 
-function onEdgeContextMenu({ edge, event }) {
+function onEdgeContextMenu({edge, event}) {
   if (edge.id.startsWith('__extends__')) return
   event.preventDefault()
   const relName = edge.data?.label
@@ -1430,13 +1463,14 @@ function onEdgeContextMenu({ edge, event }) {
 }
 
 .direction-toggle button.active {
-  background: var(--accent-dim, rgba(0,205,215,0.18));
+  background: var(--accent-dim, rgba(0, 205, 215, 0.18));
   color: var(--accent-bright, #4de8f0);
 }
 
 .direction-toggle button:hover:not(.active) {
   background: var(--bg-hover, #30363d);
 }
+
 .graph-root {
   width: 100%;
   height: 100%;

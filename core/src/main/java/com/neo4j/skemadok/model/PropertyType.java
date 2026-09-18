@@ -31,7 +31,10 @@ public enum PropertyType {
 
     private static final Logger log = LoggerFactory.getLogger(PropertyType.class);
     private static final Pattern LIST_TYPE = Pattern.compile("^LIST<(.+)>$");
-
+    private static final Map<String, PropertyType> BY_TOKEN = Arrays.stream(values())
+            .flatMap(t -> Arrays.stream(concat(t.modernToken, t.legacyName, t.legacyAliases))
+                    .map(token -> Map.entry(token, t)))
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     private final String modernToken;
     private final String legacyName;
     private final String[] legacyAliases;
@@ -42,27 +45,12 @@ public enum PropertyType {
         this.legacyAliases = legacyAliases;
     }
 
-    private static final Map<String, PropertyType> BY_TOKEN = Arrays.stream(values())
-            .flatMap(t -> Arrays.stream(concat(t.modernToken, t.legacyName, t.legacyAliases))
-                    .map(token -> Map.entry(token, t)))
-            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-
     private static String[] concat(String modern, String legacy, String[] aliases) {
         var all = new String[2 + aliases.length];
         all[0] = modern;
         all[1] = legacy;
         System.arraycopy(aliases, 0, all, 2, aliases.length);
         return all;
-    }
-
-    /**
-     * Base type plus whether the raw string described a list (array) of that type.
-     */
-    public record Parsed(PropertyType base, boolean array) {
-
-        public String legacyName() {
-            return array ? base.legacyName + "Array" : base.legacyName;
-        }
     }
 
     /**
@@ -119,5 +107,15 @@ public enum PropertyType {
      */
     public static List<String> legacyNamesOf(Collection<String> rawTypes) {
         return rawTypes.stream().map(PropertyType::legacyNameOf).sorted().toList();
+    }
+
+    /**
+     * Base type plus whether the raw string described a list (array) of that type.
+     */
+    public record Parsed(PropertyType base, boolean array) {
+
+        public String legacyName() {
+            return array ? base.legacyName + "Array" : base.legacyName;
+        }
     }
 }

@@ -52,10 +52,9 @@ import static com.neo4j.skemadok.seeder.SeedPlanner.getStringRelationshipTypeInf
  */
 final class SeedExecutor {
 
-    private static final Logger log = LoggerFactory.getLogger(SeedExecutor.class);
-
     static final String SEED_ID = "__seedId";
     static final String SEED_LABEL = "__Seed";
+    private static final Logger log = LoggerFactory.getLogger(SeedExecutor.class);
     private static final int NODE_BATCH = 20_000;
     private static final int NODE_INNER_BATCH = 5_000;
     private static final int TAG_BATCH = 10_000;
@@ -75,6 +74,106 @@ final class SeedExecutor {
         this.valueGenerator = valueGenerator;
         this.options = options;
         this.random = new SplittableRandom(options.randomSeed());
+    }
+
+    private static String firstPlanType(SeedPlan.RelGroup group) {
+        return group.plans().getFirst().relType();
+    }
+
+    // -------------------------------------------------------- drop / empty
+
+    private static void logRelGroup(SeedPlan.RelGroup group) {
+        if (group.parameterised() && group.plans().size() > 1) {
+            log.info("Seeding {} relationships across {} instances of {}_{{...}} ({} -> {})",
+                    String.format("%,d", group.totalCount()), group.plans().size(),
+                    group.logicalType(), group.startLabel(), group.endLabel());
+        } else {
+            log.info("Seeding {} relationships of type {} ({} -> {})",
+                    String.format("%,d", group.totalCount()), group.logicalType(),
+                    group.startLabel(), group.endLabel());
+        }
+    }
+
+    /**
+     * Picks a {@code __seedId} uniformly at random across the union of {@code ranges} using
+     * the supplied {@code rng}. The caller must pass the pre-computed {@code totalSize} to
+     * avoid recomputing it per row.
+     */
+    private static long sampleSeedId(List<long[]> ranges, long totalSize, SplittableRandom rng) {
+        var offset = rng.nextLong(totalSize);
+        for (var range : ranges) {
+            var size = range[1] - range[0];
+            if (offset < size) {
+                return range[0] + offset;
+            }
+            offset -= size;
+        }
+        throw new IllegalStateException("Sampling offset escaped range list — inconsistent plan state");
+    }
+
+    /**
+     * Carves {@code ranges} into {@code n} equal-capacity sub-range lists. Ranges that straddle
+     * a partition boundary are cut at the boundary point. The last part absorbs any remainder so
+     * the total element count is preserved exactly.
+     *
+     * <p>Used by {@link #buildRelMatrix} to bucket the start and end {@code __seedId} spaces
+     * into the row and column partitions of the rel matrix. Sampling within a partition then
+     * yields seedIds guaranteed to belong to that bucket — no runtime {@code bucket(seedId)}
+     * computation is ever required.
+     */
+    private static List<List<long[]>> splitRanges(List<long[]> ranges, int n) {
+        var totalSize = 0L;
+        for (var r : ranges) {
+            totalSize += r[1] - r[0];
+        }
+        var baseSlot = totalSize / n;
+        var extras = totalSize - baseSlot * n;       // round-robin remainder, first `extras` slots get +1
+
+        var parts = new ArrayList<List<long[]>>(n);
+        var rangeIdx = 0;
+        var rangeOffset = 0L;
+
+        for (int part = 0; part < n; part++) {
+            var currentPart = new ArrayList<long[]>();
+            var remaining = baseSlot + (part < extras ? 1L : 0L);
+
+            while (remaining > 0 && rangeIdx < ranges.size()) {
+                var range = ranges.get(rangeIdx);
+                var available = (range[1] - range[0]) - rangeOffset;
+                var take = Math.min(available, remaining);
+                currentPart.add(new long[]{range[0] + rangeOffset, range[0] + rangeOffset + take});
+                remaining -= take;
+                rangeOffset += take;
+                if (rangeOffset >= range[1] - range[0]) {
+                    rangeIdx++;
+                    rangeOffset = 0;
+                }
+            }
+            parts.add(currentPart);
+        }
+        return parts;
+    }
+
+    /**
+     * Sums the sizes of a list of half-open intervals {@code [low, high)}, returning the total
+     * number of {@code __seedId} values covered. Used to determine pool sizes for matrix
+     * partitioning and per-cell relationship count distribution.
+     */
+    private static long totalRangeSize(List<long[]> ranges) {
+        if (ranges == null) {
+            return 0L;
+        }
+        return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
+    }
+
+    // --------------------------------------------------------- __Seed
+
+    private static Map<String, LabelInfo> indexLabels(List<LabelInfo> labels) {
+        var map = new LinkedHashMap<String, LabelInfo>(labels.size() * 2);
+        for (var label : labels) {
+            map.put(label.getName(), label);
+        }
+        return map;
     }
 
     /**
@@ -106,8 +205,6 @@ final class SeedExecutor {
         }
     }
 
-    // -------------------------------------------------------- drop / empty
-
     private void drop(Session session) {
         log.info("Dropping existing data...");
         session.run("MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF " + DROP_BATCH + " ROWS")
@@ -115,6 +212,8 @@ final class SeedExecutor {
         dropExistingConstraints(session);
         dropExistingIndexes(session);
     }
+
+    // ------------------------------------------------------------- nodes
 
     private void dropExistingConstraints(Session session) {
         var names = session.run("SHOW CONSTRAINTS YIELD name").list(r -> r.get("name").asString());
@@ -150,7 +249,7 @@ final class SeedExecutor {
         }
     }
 
-    // --------------------------------------------------------- __Seed
+    // -------------------------------------------------------------- tags
 
     /**
      * Creates a uniqueness constraint on {@code __Seed.__seedId} before any nodes are written.
@@ -178,12 +277,12 @@ final class SeedExecutor {
                 """.formatted(SEED_LABEL, SEED_LABEL, SEED_ID, DROP_BATCH)).consume();
     }
 
+    // ---------------------------------------------------- relationships
+
     private void dropSeedNodeConstraintPhase(Session session) {
         log.info("Dropping {} constraint", SEED_LABEL);
         session.run("DROP CONSTRAINT __seed_node_id IF EXISTS").consume();
     }
-
-    // ------------------------------------------------------------- nodes
 
     /**
      * Iterates the plan's NodeCreate buckets and runs the batched CREATE for each.
@@ -257,8 +356,6 @@ final class SeedExecutor {
         return props;
     }
 
-    // -------------------------------------------------------------- tags
-
     private void applyTagsPhase(Session session, SeedPlan plan) {
         if (plan.tagApplies().isEmpty()) {
             return;
@@ -291,18 +388,6 @@ final class SeedExecutor {
         var applied = session.run("MATCH (n:`" + tagLabel + "`) RETURN count(n) AS c")
                 .single().get("c").asLong();
         log.info("  Applied :{} to {} nodes", tagLabel, applied);
-    }
-
-    // ---------------------------------------------------- relationships
-
-    /**
-     * One cell of the rel matrix: a chosen start-bucket × end-bucket slice with its own RNG,
-     * target count, and a pre-assigned relIndex offset. Cells assigned to the same stripe never
-     * share a start or end bucket, so parallel sessions for those cells are deadlock-free.
-     * The relIndexOffset ensures globally unique property-index values without a shared counter.
-     */
-    private record RelCell(List<long[]> startRanges, List<long[]> endRanges,
-                           long target, long relIndexOffset, SplittableRandom rng) {
     }
 
     /**
@@ -452,7 +537,7 @@ final class SeedExecutor {
         var startSize = totalRangeSize(startRanges);
         var endSize = totalRangeSize(endRanges);
         var smallest = selfLoop ? startSize : Math.min(startSize, endSize);
-        var n = (int) Math.clamp(smallest, 1L, (long) MATRIX_N);
+        var n = (int) Math.clamp(smallest, 1L, MATRIX_N);
 
         var startPartitions = splitRanges(startRanges, n);
         var endPartitions = selfLoop ? startPartitions : splitRanges(endRanges, n);
@@ -488,21 +573,7 @@ final class SeedExecutor {
         return stripes;
     }
 
-    private static String firstPlanType(SeedPlan.RelGroup group) {
-        return group.plans().getFirst().relType();
-    }
-
-    private static void logRelGroup(SeedPlan.RelGroup group) {
-        if (group.parameterised() && group.plans().size() > 1) {
-            log.info("Seeding {} relationships across {} instances of {}_{{...}} ({} -> {})",
-                    String.format("%,d", group.totalCount()), group.plans().size(),
-                    group.logicalType(), group.startLabel(), group.endLabel());
-        } else {
-            log.info("Seeding {} relationships of type {} ({} -> {})",
-                    String.format("%,d", group.totalCount()), group.logicalType(),
-                    group.startLabel(), group.endLabel());
-        }
-    }
+    // -------------------------------------- constraints / schema indexes
 
     private Map<String, Object> buildRelProps(RelationshipTypeInfo info, long index, Set<String> uniqueSet) {
         var props = new LinkedHashMap<String, Object>();
@@ -518,68 +589,6 @@ final class SeedExecutor {
         }
         return props;
     }
-
-    /**
-     * Picks a {@code __seedId} uniformly at random across the union of {@code ranges} using
-     * the supplied {@code rng}. The caller must pass the pre-computed {@code totalSize} to
-     * avoid recomputing it per row.
-     */
-    private static long sampleSeedId(List<long[]> ranges, long totalSize, SplittableRandom rng) {
-        var offset = rng.nextLong(totalSize);
-        for (var range : ranges) {
-            var size = range[1] - range[0];
-            if (offset < size) {
-                return range[0] + offset;
-            }
-            offset -= size;
-        }
-        throw new IllegalStateException("Sampling offset escaped range list — inconsistent plan state");
-    }
-
-    /**
-     * Carves {@code ranges} into {@code n} equal-capacity sub-range lists. Ranges that straddle
-     * a partition boundary are cut at the boundary point. The last part absorbs any remainder so
-     * the total element count is preserved exactly.
-     *
-     * <p>Used by {@link #buildRelMatrix} to bucket the start and end {@code __seedId} spaces
-     * into the row and column partitions of the rel matrix. Sampling within a partition then
-     * yields seedIds guaranteed to belong to that bucket — no runtime {@code bucket(seedId)}
-     * computation is ever required.
-     */
-    private static List<List<long[]>> splitRanges(List<long[]> ranges, int n) {
-        var totalSize = 0L;
-        for (var r : ranges) {
-            totalSize += r[1] - r[0];
-        }
-        var baseSlot = totalSize / n;
-        var extras = totalSize - baseSlot * n;       // round-robin remainder, first `extras` slots get +1
-
-        var parts = new ArrayList<List<long[]>>(n);
-        var rangeIdx = 0;
-        var rangeOffset = 0L;
-
-        for (int part = 0; part < n; part++) {
-            var currentPart = new ArrayList<long[]>();
-            var remaining = baseSlot + (part < extras ? 1L : 0L);
-
-            while (remaining > 0 && rangeIdx < ranges.size()) {
-                var range = ranges.get(rangeIdx);
-                var available = (range[1] - range[0]) - rangeOffset;
-                var take = Math.min(available, remaining);
-                currentPart.add(new long[]{range[0] + rangeOffset, range[0] + rangeOffset + take});
-                remaining -= take;
-                rangeOffset += take;
-                if (rangeOffset >= range[1] - range[0]) {
-                    rangeIdx++;
-                    rangeOffset = 0;
-                }
-            }
-            parts.add(currentPart);
-        }
-        return parts;
-    }
-
-    // -------------------------------------- constraints / schema indexes
 
     private void createConstraintsPhase(Session session, List<ConstraintInfo> constraints) {
         if (constraints == null || constraints.isEmpty()) {
@@ -605,6 +614,8 @@ final class SeedExecutor {
         }
     }
 
+    // ------------------------------------------------------------ helpers
+
     private void createSchemaIndexesPhase(Session session, List<IndexInfo> indexes) {
         if (options.skipNonKeyIndexes()) {
             return;
@@ -626,26 +637,14 @@ final class SeedExecutor {
         }
     }
 
-    // ------------------------------------------------------------ helpers
-
     /**
-     * Sums the sizes of a list of half-open intervals {@code [low, high)}, returning the total
-     * number of {@code __seedId} values covered. Used to determine pool sizes for matrix
-     * partitioning and per-cell relationship count distribution.
+     * One cell of the rel matrix: a chosen start-bucket × end-bucket slice with its own RNG,
+     * target count, and a pre-assigned relIndex offset. Cells assigned to the same stripe never
+     * share a start or end bucket, so parallel sessions for those cells are deadlock-free.
+     * The relIndexOffset ensures globally unique property-index values without a shared counter.
      */
-    private static long totalRangeSize(List<long[]> ranges) {
-        if (ranges == null) {
-            return 0L;
-        }
-        return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
-    }
-
-    private static Map<String, LabelInfo> indexLabels(List<LabelInfo> labels) {
-        var map = new LinkedHashMap<String, LabelInfo>(labels.size() * 2);
-        for (var label : labels) {
-            map.put(label.getName(), label);
-        }
-        return map;
+    private record RelCell(List<long[]> startRanges, List<long[]> endRanges,
+                           long target, long relIndexOffset, SplittableRandom rng) {
     }
 
 }

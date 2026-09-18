@@ -27,19 +27,15 @@ import java.util.concurrent.Callable;
 public class MergeCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(MergeCommand.class);
-
+    private final SchemaMerger merger;
+    private final ObjectMapper objectMapper;
     @Parameters(index = "0", description = "Existing annotated schema file (target of merge)")
     private Path existingFile;
-
     @Parameters(index = "1", description = "New schema snapshot to merge in")
     private Path newFile;
-
     @Option(names = {"-o", "--output"},
             description = "Output file (default: overwrites the existing file)")
     private Path outputFile;
-
-    private final SchemaMerger merger;
-    private final ObjectMapper objectMapper;
 
     public MergeCommand(SchemaMerger merger, ObjectMapper objectMapper) {
         this.merger = merger;

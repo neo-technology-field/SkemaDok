@@ -7,19 +7,20 @@
           {{ entity.role }}
         </span>
         <span class="entity-count">
-          {{ isLabel
-            ? formatCount(entity.nodeCount) + ' nodes'
-            : formatCount(entity.count) + ' rels'
+          {{
+            isLabel
+                ? formatCount(entity.nodeCount) + ' nodes'
+                : formatCount(entity.count) + ' rels'
           }}
         </span>
       </div>
       <Button
-        icon="pi pi-times"
-        text
-        rounded
-        size="small"
-        class="annotation-close"
-        @click="emit('close')"
+          class="annotation-close"
+          icon="pi pi-times"
+          rounded
+          size="small"
+          text
+          @click="emit('close')"
       />
     </div>
 
@@ -33,50 +34,50 @@
         </div>
       </div>
       <Button
-        v-if="resetRouting"
-        label="Reset routing"
-        icon="pi pi-undo"
-        size="small"
-        severity="secondary"
-        text
-        class="reset-routing-btn"
-        @click="resetRouting(entity.name)"
+          v-if="resetRouting"
+          class="reset-routing-btn"
+          icon="pi pi-undo"
+          label="Reset routing"
+          severity="secondary"
+          size="small"
+          text
+          @click="resetRouting(entity.name)"
       />
     </div>
 
     <div class="annotation-section">
       <div class="section-label">Description</div>
       <Textarea
-        v-model="editDescription"
-        placeholder="Describe this entity…"
-        autoResize
-        rows="3"
-        @blur="saveDescription"
+          v-model="editDescription"
+          autoResize
+          placeholder="Describe this entity…"
+          rows="3"
+          @blur="saveDescription"
       />
     </div>
 
     <div class="annotation-section">
       <div class="section-label">Data source</div>
       <InputText
-        v-model="editDataSource"
-        placeholder="e.g. Salesforce, Legacy ERP…"
-        size="small"
-        fluid
-        @blur="saveDataSource"
+          v-model="editDataSource"
+          fluid
+          placeholder="e.g. Salesforce, Legacy ERP…"
+          size="small"
+          @blur="saveDataSource"
       />
     </div>
 
     <div v-if="isLabel" class="annotation-section">
       <div class="section-label">Role</div>
       <Select
-        v-model="editRole"
-        :options="roleOptions"
-        optionLabel="label"
-        optionValue="value"
-        :optionDisabled="opt => opt.disabled"
-        size="small"
-        fluid
-        @change="saveRole"
+          v-model="editRole"
+          :optionDisabled="opt => opt.disabled"
+          :options="roleOptions"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          @change="saveRole"
       />
       <div v-if="!canBeTag && entity.role !== 'TAG'" class="section-hint">
         Cannot set to TAG — another TAG already uses this label as a tagged entity.
@@ -86,14 +87,14 @@
     <div v-if="isLabel" class="annotation-section">
       <div class="section-label">Subtype of</div>
       <Select
-        v-model="editExtends"
-        :options="extendsOptions"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="No parent label"
-        size="small"
-        fluid
-        @change="saveExtends"
+          v-model="editExtends"
+          :options="extendsOptions"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          placeholder="No parent label"
+          size="small"
+          @change="saveExtends"
       />
     </div>
 
@@ -101,15 +102,15 @@
       <div class="section-label">Tagged entities</div>
       <div class="section-hint">Which entity types nodes with this tag belong to</div>
       <MultiSelect
-        v-model="editTaggedEntities"
-        :options="parentEntityOptions"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="No entity selected"
-        size="small"
-        fluid
-        display="chip"
-        @change="saveTaggedEntities"
+          v-model="editTaggedEntities"
+          :options="parentEntityOptions"
+          display="chip"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          placeholder="No entity selected"
+          size="small"
+          @change="saveTaggedEntities"
       />
     </div>
 
@@ -117,24 +118,24 @@
       <div class="section-label">Colour</div>
       <div class="colour-palette">
         <button
-          class="palette-clear"
-          :class="{ active: !entity.color }"
-          title="No colour"
-          @click="saveColor(null)"
+            :class="{ active: !entity.color }"
+            class="palette-clear"
+            title="No colour"
+            @click="saveColor(null)"
         />
         <button
-          v-for="c in COLOR_PALETTE"
-          :key="c"
-          class="palette-swatch"
-          :style="{ background: c }"
-          :class="{ active: entity.color === c }"
-          @click="saveColor(c)"
+            v-for="c in COLOR_PALETTE"
+            :key="c"
+            :class="{ active: entity.color === c }"
+            :style="{ background: c }"
+            class="palette-swatch"
+            @click="saveColor(c)"
         />
         <label class="palette-custom" title="Custom colour">
           <input
-            type="color"
-            :value="customColorValue"
-            @change="saveColor($event.target.value)"
+              :value="customColorValue"
+              type="color"
+              @change="saveColor($event.target.value)"
           />
         </label>
       </div>
@@ -144,14 +145,14 @@
       <div class="section-label">Show in graph</div>
       <div class="prop-checks">
         <label
-          v-for="prop in entity.properties"
-          :key="prop.name"
-          class="prop-check-row"
+            v-for="prop in entity.properties"
+            :key="prop.name"
+            class="prop-check-row"
         >
           <input
-            type="checkbox"
-            :checked="isDisplayed(prop.name)"
-            @change="toggleDisplayProperty(prop.name)"
+              :checked="isDisplayed(prop.name)"
+              type="checkbox"
+              @change="toggleDisplayProperty(prop.name)"
           />
           <span class="prop-check-name">{{ prop.name }}</span>
         </label>
@@ -167,11 +168,11 @@
           <span v-if="!prop.nullable" class="prop-req">req</span>
         </div>
         <InputText
-          v-model="prop.description"
-          placeholder="Describe property…"
-          size="small"
-          fluid
-          @blur="() => savePropDescription(prop, prop.description)"
+            v-model="prop.description"
+            fluid
+            placeholder="Describe property…"
+            size="small"
+            @blur="() => savePropDescription(prop, prop.description)"
         />
       </div>
     </div>
@@ -179,19 +180,19 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import {computed, ref, watch} from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 import Select from 'primevue/select'
 import MultiSelect from 'primevue/multiselect'
-import { useSchemaStore } from '../stores/schema.js'
-import { formatCount, relDisplayName } from '../utils/format.js'
+import {useSchemaStore} from '../stores/schema.js'
+import {formatCount, relDisplayName} from '../utils/format.js'
 
 const props = defineProps({
-  entity:       { type: Object,   required: true },
-  isLabel:      { type: Boolean,  required: true },
-  resetRouting: { type: Function, default: null }
+  entity: {type: Object, required: true},
+  isLabel: {type: Boolean, required: true},
+  resetRouting: {type: Function, default: null}
 })
 
 const emit = defineEmits(['close'])
@@ -204,49 +205,49 @@ const COLOR_PALETTE = [
   '#1e4a6b', '#4a3d6b'
 ]
 
-const editDescription    = ref('')
-const editDataSource     = ref('')
-const editRole           = ref('ENTITY')
-const editExtends        = ref(null)
+const editDescription = ref('')
+const editDataSource = ref('')
+const editRole = ref('ENTITY')
+const editExtends = ref(null)
 const editTaggedEntities = ref([])
 
 watch(() => props.entity, (entity) => {
-  editDescription.value    = entity.description    ?? ''
-  editDataSource.value     = entity.dataSource     ?? ''
-  editRole.value           = entity.role           ?? 'ENTITY'
-  editExtends.value        = entity.extends        ?? null
+  editDescription.value = entity.description ?? ''
+  editDataSource.value = entity.dataSource ?? ''
+  editRole.value = entity.role ?? 'ENTITY'
+  editExtends.value = entity.extends ?? null
   editTaggedEntities.value = entity.taggedEntities ?? []
-}, { immediate: true })
+}, {immediate: true})
 
 // A label referenced in another TAG's taggedEntities must remain ENTITY —
 // promoting it to TAG would mean a TAG points at another TAG, which is semantically invalid.
 const canBeTag = computed(() =>
-  store.labels.every(l => !(l.role === 'TAG' && (l.taggedEntities ?? []).includes(props.entity.name)))
+    store.labels.every(l => !(l.role === 'TAG' && (l.taggedEntities ?? []).includes(props.entity.name)))
 )
 
 const roleOptions = computed(() => [
-  { label: 'Entity',    value: 'ENTITY' },
-  { label: 'Tag',       value: 'TAG',       disabled: !canBeTag.value && props.entity.role !== 'TAG' },
-  { label: 'Hierarchy', value: 'HIERARCHY' },
+  {label: 'Entity', value: 'ENTITY'},
+  {label: 'Tag', value: 'TAG', disabled: !canBeTag.value && props.entity.role !== 'TAG'},
+  {label: 'Hierarchy', value: 'HIERARCHY'},
 ])
 
 const extendsOptions = computed(() => [
-  { label: '— none —', value: null },
+  {label: '— none —', value: null},
   ...store.labels
-    .filter(l => l.name !== props.entity.name)
-    .map(l => ({ label: l.name, value: l.name }))
+      .filter(l => l.name !== props.entity.name)
+      .map(l => ({label: l.name, value: l.name}))
 ])
 
 const parentEntityOptions = computed(() => {
   const coLabelSet = new Set(props.entity.coLabels ?? [])
   return store.labels
-    .filter(l =>
-      l.name !== props.entity.name &&
-      (!l.role || l.role === 'ENTITY') &&
-      !l.removed &&
-      (coLabelSet.size === 0 || coLabelSet.has(l.name))
-    )
-    .map(l => ({ label: l.name, value: l.name }))
+      .filter(l =>
+          l.name !== props.entity.name &&
+          (!l.role || l.role === 'ENTITY') &&
+          !l.removed &&
+          (coLabelSet.size === 0 || coLabelSet.has(l.name))
+      )
+      .map(l => ({label: l.name, value: l.name}))
 })
 
 const customColorValue = computed(() => {

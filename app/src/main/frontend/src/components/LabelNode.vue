@@ -1,8 +1,8 @@
 <template>
   <div
-    class="label-node"
-    :class="{ 'is-tag': data.label.role === 'TAG', 'is-selected': selected, 'is-colored': !!data.label.color }"
-    :style="colorStyle"
+      :class="{ 'is-tag': data.label.role === 'TAG', 'is-selected': selected, 'is-colored': !!data.label.color }"
+      :style="colorStyle"
+      class="label-node"
   >
     <div v-if="chipTags.length" class="tag-chips">
       <span v-for="tag in chipTags" :key="tag" class="tag-chip">{{ tag }}</span>
@@ -10,45 +10,47 @@
 
     <div class="node-header">
       <span class="node-name">{{ data.label.name }}</span>
-      <span v-if="data.label.role && data.label.role !== 'ENTITY' && data.label.role !== 'HIERARCHY'" class="role-badge" :class="data.label.role?.toLowerCase()">
+      <span v-if="data.label.role && data.label.role !== 'ENTITY' && data.label.role !== 'HIERARCHY'" :class="data.label.role?.toLowerCase()"
+            class="role-badge">
         {{ data.label.role }}
       </span>
-      <span class="header-sep" />
-      <span v-if="showCounts" class="node-count" :title="data.label.nodeCount?.toLocaleString()">{{ formatCount(data.label.nodeCount) }}</span>
+      <span class="header-sep"/>
+      <span v-if="showCounts" :title="data.label.nodeCount?.toLocaleString()"
+            class="node-count">{{ formatCount(data.label.nodeCount) }}</span>
     </div>
 
     <div v-if="displayProps.length" class="node-props">
       <div v-for="prop in displayProps" :key="prop.name" class="node-prop">
         <span class="prop-star">*</span>
-        <span class="prop-name" :class="prop.marker">{{ prop.name }}</span>
+        <span :class="prop.marker" class="prop-name">{{ prop.name }}</span>
       </div>
     </div>
 
     <!-- Invisible handles on all four sides so edges can connect from any direction -->
-    <Handle id="t" type="target" :position="Position.Top"    class="node-handle" />
-    <Handle id="r" type="source" :position="Position.Right"  class="node-handle" />
-    <Handle id="b" type="source" :position="Position.Bottom" class="node-handle" />
-    <Handle id="l" type="target" :position="Position.Left"   class="node-handle" />
+    <Handle id="t" :position="Position.Top" class="node-handle" type="target"/>
+    <Handle id="r" :position="Position.Right" class="node-handle" type="source"/>
+    <Handle id="b" :position="Position.Bottom" class="node-handle" type="source"/>
+    <Handle id="l" :position="Position.Left" class="node-handle" type="target"/>
   </div>
 </template>
 
 <script setup>
-import { computed, inject } from 'vue'
-import { Handle, Position } from '@vue-flow/core'
-import { formatCount } from '../utils/format.js'
+import {computed, inject} from 'vue'
+import {Handle, Position} from '@vue-flow/core'
+import {formatCount} from '../utils/format.js'
 
 const showCounts = inject('showCounts', true)
 
 const props = defineProps({
-  data:     { type: Object,  required: true },
-  selected: { type: Boolean, default: false }
+  data: {type: Object, required: true},
+  selected: {type: Boolean, default: false}
 })
 
 const displayProps = computed(() =>
-  props.data.annotatedDisplayProps
-    ?? (props.data.label.displayProperties ?? []).map(n => ({ name: n, marker: null }))
+    props.data.annotatedDisplayProps
+    ?? (props.data.label.displayProperties ?? []).map(n => ({name: n, marker: null}))
 )
-const chipTags     = computed(() => props.data.chipTags ?? [])
+const chipTags = computed(() => props.data.chipTags ?? [])
 
 
 function luminance(hex) {
@@ -65,12 +67,12 @@ const colorStyle = computed(() => {
   // Switch all theme-dependent vars based on background luminance so chips and
   // borders remain readable regardless of which custom colour is chosen.
   return {
-    backgroundColor:   color,
-    '--text-primary':  lum > 0.5 ? '#111827' : '#f3f4f6',
-    '--text-muted':    lum > 0.5 ? '#4b5563' : '#9ca3af',
-    '--sep-color':     lum > 0.5 ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.25)',
-    '--violet':        lum > 0.5 ? '#6639ba' : '#c084fc',
-    '--violet-dim':    lum > 0.5 ? 'rgba(102,57,186,0.18)' : 'rgba(192,132,252,0.18)',
+    backgroundColor: color,
+    '--text-primary': lum > 0.5 ? '#111827' : '#f3f4f6',
+    '--text-muted': lum > 0.5 ? '#4b5563' : '#9ca3af',
+    '--sep-color': lum > 0.5 ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.25)',
+    '--violet': lum > 0.5 ? '#6639ba' : '#c084fc',
+    '--violet-dim': lum > 0.5 ? 'rgba(102,57,186,0.18)' : 'rgba(192,132,252,0.18)',
     '--violet-border': lum > 0.5 ? 'rgba(102,57,186,0.55)' : 'rgba(192,132,252,0.55)',
   }
 })

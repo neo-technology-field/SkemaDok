@@ -33,7 +33,9 @@ public record TypeParameter(
         }
     }
 
-    /** Structural constructor — name defaults to vN, description defaults to empty string. */
+    /**
+     * Structural constructor — name defaults to vN, description defaults to empty string.
+     */
     public TypeParameter(int position, List<String> exampleValues) {
         this(position, "v" + (position + 1), "", exampleValues);
     }

@@ -7,9 +7,11 @@
         <span v-if="store.document.databaseVersion" class="db-version">v{{ store.document.databaseVersion }}</span>
       </span>
       <span v-if="store.document" class="ts-strip">
-        <span class="ts-item" :title="store.document.capturedAt">synced {{ formatTs(store.document.capturedAt) }}</span>
+        <span :title="store.document.capturedAt" class="ts-item">synced {{ formatTs(store.document.capturedAt) }}</span>
         <span class="ts-sep">·</span>
-        <span class="ts-item" :title="store.document.lastEditedAt">edited {{ formatTs(store.document.lastEditedAt) }}</span>
+        <span :title="store.document.lastEditedAt" class="ts-item">edited {{
+            formatTs(store.document.lastEditedAt)
+          }}</span>
       </span>
       <nav>
         <RouterLink to="/metadata">Metadata</RouterLink>
@@ -18,21 +20,23 @@
       </nav>
       <div class="save-controls">
         <button
-          class="save-btn"
-          :class="{ dirty: store.dirty }"
-          :disabled="!store.dirty || saving"
-          :title="store.dirty ? 'Save changes to disk' : 'No unsaved changes'"
-          @click="save"
-        >{{ saving ? 'Saving…' : 'Save' }}</button>
+            :class="{ dirty: store.dirty }"
+            :disabled="!store.dirty || saving"
+            :title="store.dirty ? 'Save changes to disk' : 'No unsaved changes'"
+            class="save-btn"
+            @click="save"
+        >{{ saving ? 'Saving…' : 'Save' }}
+        </button>
         <button
-          class="restore-btn"
-          :disabled="restoring"
-          title="Discard all changes and reload from disk"
-          @click="restore"
-        >{{ restoring ? 'Reloading…' : 'Restore' }}</button>
+            :disabled="restoring"
+            class="restore-btn"
+            title="Discard all changes and reload from disk"
+            @click="restore"
+        >{{ restoring ? 'Reloading…' : 'Restore' }}
+        </button>
       </div>
-      <button class="theme-btn" :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'" @click="toggleTheme">
-        <i :class="isDark ? 'pi pi-sun' : 'pi pi-moon'" />
+      <button :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'" class="theme-btn" @click="toggleTheme">
+        <i :class="isDark ? 'pi pi-sun' : 'pi pi-moon'"/>
       </button>
     </header>
 
@@ -41,16 +45,16 @@
       <div v-else-if="store.error" class="status-overlay error">
         Could not load schema: {{ store.error }}
       </div>
-      <RouterView v-else />
+      <RouterView v-else/>
     </main>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
-import { useSchemaStore } from './stores/schema.js'
-import { schemaApi } from './api/schemaApi.js'
+import {onMounted, ref} from 'vue'
+import {RouterLink, RouterView} from 'vue-router'
+import {useSchemaStore} from './stores/schema.js'
+import {schemaApi} from './api/schemaApi.js'
 
 const store = useSchemaStore()
 onMounted(async () => {
@@ -63,7 +67,7 @@ onMounted(async () => {
   }
 })
 
-const saving   = ref(false)
+const saving = ref(false)
 const restoring = ref(false)
 
 async function save() {

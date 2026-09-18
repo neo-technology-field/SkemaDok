@@ -33,34 +33,27 @@ import java.util.concurrent.Callable;
 public class SeedBulkCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(SeedBulkCommand.class);
-
+    private final SchemaSeeder seeder;
+    private final BulkParquetExporter exporter;
+    private final ObjectMapper objectMapper;
     @Parameters(index = "0", description = "Path to the schema.json file to replay")
     private Path schemaFile;
-
     @Option(names = {"--output-dir", "-o"}, defaultValue = "./neo4j-import",
             description = "Directory to write Parquet files into. Created if absent. (default: ${DEFAULT-VALUE})")
     private Path outputDir;
-
     @Option(names = {"-s", "--scale"}, defaultValue = "1.0",
             description = "Multiplier applied to every node and relationship count. "
                     + "Use 0.001 for a small dev slice, 10 to stress-test. (default: ${DEFAULT-VALUE})")
     private double scale;
-
     @Option(names = "--seed", defaultValue = "42",
             description = "Random seed for relationship endpoint sampling. (default: ${DEFAULT-VALUE})")
     private long randomSeed;
-
     @Option(names = "--dry-run",
             description = "Print the computed plan without writing any files.")
     private boolean dryRun;
-
     @Option(names = {"-d", "--database"}, defaultValue = "neo4j",
             description = "Database name used in the generated import scripts. (default: ${DEFAULT-VALUE})")
     private String database;
-
-    private final SchemaSeeder seeder;
-    private final BulkParquetExporter exporter;
-    private final ObjectMapper objectMapper;
 
     public SeedBulkCommand(SchemaSeeder seeder, BulkParquetExporter exporter, ObjectMapper objectMapper) {
         this.seeder = seeder;

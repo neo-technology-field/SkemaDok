@@ -28,6 +28,19 @@ final class PlanReporter {
         this.options = options;
     }
 
+    private static void renderRelGroup(StringBuilder sb, SeedPlan.RelGroup group) {
+        if (group.parameterised() && group.plans().size() > 1) {
+            sb.append(String.format("  %-36s %,12d across %,d instances    %s -> %s%n",
+                    group.logicalType() + "_{...}",
+                    group.totalCount(), group.plans().size(),
+                    group.startLabel(), group.endLabel()));
+        } else {
+            sb.append(String.format("  %-36s %,12d                         %s -> %s%n",
+                    group.logicalType(), group.totalCount(),
+                    group.startLabel(), group.endLabel()));
+        }
+    }
+
     /**
      * Emits the breakdown as a single multi-line INFO log entry.
      */
@@ -85,19 +98,6 @@ final class PlanReporter {
         }
         for (var skipped : plan.skippedRels()) {
             sb.append(String.format("  %-36s   SKIPPED: %s%n", skipped.relType(), skipped.reason()));
-        }
-    }
-
-    private static void renderRelGroup(StringBuilder sb, SeedPlan.RelGroup group) {
-        if (group.parameterised() && group.plans().size() > 1) {
-            sb.append(String.format("  %-36s %,12d across %,d instances    %s -> %s%n",
-                    group.logicalType() + "_{...}",
-                    group.totalCount(), group.plans().size(),
-                    group.startLabel(), group.endLabel()));
-        } else {
-            sb.append(String.format("  %-36s %,12d                         %s -> %s%n",
-                    group.logicalType(), group.totalCount(),
-                    group.startLabel(), group.endLabel()));
         }
     }
 

@@ -64,7 +64,7 @@ public class AppConfig {
 
     @Bean
     public SeedBulkCommand seedBulkCommand(SchemaSeeder schemaSeeder, BulkParquetExporter bulkParquetExporter,
-                                            ObjectMapper objectMapper) {
+                                           ObjectMapper objectMapper) {
         return new SeedBulkCommand(schemaSeeder, bulkParquetExporter, objectMapper);
     }
 }

@@ -20,8 +20,8 @@ class SchemaDocumentFixture {
                 Instant.parse("2026-01-15T10:00:00Z"));
 
         // Two labels
-        var propId   = new PropertyInfo("id",   List.of("Long"),   false, "Primary key",   "Core ERP");
-        var propName = new PropertyInfo("name",  List.of("String"), true,  "Display name",  "");
+        var propId = new PropertyInfo("id", List.of("Long"), false, "Primary key", "Core ERP");
+        var propName = new PropertyInfo("name", List.of("String"), true, "Display name", "");
 
         var person = new LabelInfo("Person", 42_000L, List.of("Active"), List.of(propId, propName));
         person.setDescription("Represents an individual.");
@@ -84,7 +84,9 @@ class SchemaDocumentFixture {
         return doc;
     }
 
-    /** Returns a minimal document with no views, labels, rels, indexes, or constraints. */
+    /**
+     * Returns a minimal document with no views, labels, rels, indexes, or constraints.
+     */
     static SchemaDocument empty() {
         var doc = new SchemaDocument("bolt://localhost:7687", "emptydb", "5.26.0",
                 Instant.parse("2026-01-15T10:00:00Z"));

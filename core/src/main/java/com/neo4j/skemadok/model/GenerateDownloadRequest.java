@@ -6,4 +6,5 @@ import java.util.Map;
  * Download request carrying the target format, per-view PNG images captured by the browser
  * (base64-encoded data URLs), and optional rendering flags.
  */
-public record GenerateDownloadRequest(String format, Map<String, String> viewImages, boolean includeDataSource) {}
+public record GenerateDownloadRequest(String format, Map<String, String> viewImages, boolean includeDataSource) {
+}

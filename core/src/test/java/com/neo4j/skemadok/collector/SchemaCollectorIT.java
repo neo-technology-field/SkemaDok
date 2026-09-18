@@ -12,11 +12,7 @@ import org.testcontainers.containers.Neo4jContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -173,6 +169,69 @@ class SchemaCollectorIT {
     // Deduplication
     // =========================================================================
 
+    private SchemaDocument collect() {
+        // Threshold=2 keeps the test data unaffected while still exercising the grouping path.
+        return new SchemaCollector(true, 1000).collect(neo4j.getBoltUrl(),
+                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
+    }
+
+    // =========================================================================
+    // Nullable properties
+    // =========================================================================
+
+    private SchemaDocument collectWithDistinctValueCap(int cap) {
+        return new SchemaCollector(true, cap).collect(neo4j.getBoltUrl(),
+                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
+    }
+
+    // =========================================================================
+    // Role detection
+    // =========================================================================
+
+    private LabelInfo findLabel(SchemaDocument doc, String name) {
+        return doc.getNodeLabels().stream()
+                .filter(l -> name.equals(l.getName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Label '%s' not found".formatted(name)));
+    }
+
+    // =========================================================================
+    // taggedEntities inference
+    // =========================================================================
+
+    private PropertyInfo findProperty(LabelInfo label, String name) {
+        return label.getProperties().stream()
+                .filter(p -> name.equals(p.name()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(
+                        "Property '%s' not found on label '%s'".formatted(name, label.getName())));
+    }
+
+    // =========================================================================
+    // Label discovery via db.labels()
+    // =========================================================================
+
+    private RelationshipTypeInfo findRel(SchemaDocument doc, String name) {
+        return doc.getRelationshipTypes().stream()
+                .filter(r -> name.equals(r.getName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Relationship type '%s' not found".formatted(name)));
+    }
+
+    // =========================================================================
+    // Distinct value counts
+    // =========================================================================
+
+    private void assertSorted(java.util.List<String> list, String message) {
+        var copy = new ArrayList<>(list);
+        Collections.sort(copy);
+        assertEquals(copy, list, message);
+    }
+
+    // =========================================================================
+    // Infrastructure
+    // =========================================================================
+
     @Nested
     class Deduplication {
 
@@ -237,7 +296,7 @@ class SchemaCollectorIT {
     }
 
     // =========================================================================
-    // Nullable properties
+    // Property-free labels
     // =========================================================================
 
     @Nested
@@ -274,7 +333,7 @@ class SchemaCollectorIT {
     }
 
     // =========================================================================
-    // Role detection
+    // Parameterised groups
     // =========================================================================
 
     @Nested
@@ -306,8 +365,6 @@ class SchemaCollectorIT {
         }
     }
 
-    // =========================================================================
-    // taggedEntities inference
     // =========================================================================
 
     @Nested
@@ -343,10 +400,6 @@ class SchemaCollectorIT {
         }
     }
 
-    // =========================================================================
-    // Label discovery via db.labels()
-    // =========================================================================
-
     @Nested
     class LabelDiscovery {
 
@@ -379,10 +432,6 @@ class SchemaCollectorIT {
             }
         }
     }
-
-    // =========================================================================
-    // Distinct value counts
-    // =========================================================================
 
     @Nested
     class DistinctValueCounts {
@@ -423,10 +472,6 @@ class SchemaCollectorIT {
         }
     }
 
-    // =========================================================================
-    // Infrastructure
-    // =========================================================================
-
     @Nested
     class Infrastructure {
 
@@ -447,10 +492,6 @@ class SchemaCollectorIT {
         }
     }
 
-    // =========================================================================
-    // Property-free labels
-    // =========================================================================
-
     @Nested
     class PropertyFreeLabels {
 
@@ -463,10 +504,6 @@ class SchemaCollectorIT {
                     "Property-free label 'Pending' should be collected with an empty property list");
         }
     }
-
-    // =========================================================================
-    // Parameterised groups
-    // =========================================================================
 
     @Nested
     class ParameterisedGroups {
@@ -502,46 +539,5 @@ class SchemaCollectorIT {
             // WORKS_FOR is ungrouped and must still appear in the result.
             assertNotNull(findRel(collect(), "WORKS_FOR"));
         }
-    }
-
-    // =========================================================================
-
-    private SchemaDocument collect() {
-        // Threshold=2 keeps the test data unaffected while still exercising the grouping path.
-        return new SchemaCollector(true, 1000).collect(neo4j.getBoltUrl(),
-                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
-    }
-
-    private SchemaDocument collectWithDistinctValueCap(int cap) {
-        return new SchemaCollector(true, cap).collect(neo4j.getBoltUrl(),
-                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
-    }
-
-    private LabelInfo findLabel(SchemaDocument doc, String name) {
-        return doc.getNodeLabels().stream()
-                .filter(l -> name.equals(l.getName()))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Label '%s' not found".formatted(name)));
-    }
-
-    private PropertyInfo findProperty(LabelInfo label, String name) {
-        return label.getProperties().stream()
-                .filter(p -> name.equals(p.name()))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError(
-                        "Property '%s' not found on label '%s'".formatted(name, label.getName())));
-    }
-
-    private RelationshipTypeInfo findRel(SchemaDocument doc, String name) {
-        return doc.getRelationshipTypes().stream()
-                .filter(r -> name.equals(r.getName()))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("Relationship type '%s' not found".formatted(name)));
-    }
-
-    private void assertSorted(java.util.List<String> list, String message) {
-        var copy = new ArrayList<>(list);
-        Collections.sort(copy);
-        assertEquals(copy, list, message);
     }
 }

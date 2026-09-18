@@ -1,10 +1,6 @@
 package com.neo4j.skemadok.model;
 
-import com.fasterxml.jackson.annotation.JsonAutoDetect;
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.*;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,9 +11,9 @@ import java.util.List;
  * The {@code name} field is the stable merge key.
  */
 @JsonAutoDetect(
-        fieldVisibility    = JsonAutoDetect.Visibility.ANY,
-        getterVisibility   = JsonAutoDetect.Visibility.NONE,
-        setterVisibility   = JsonAutoDetect.Visibility.NONE,
+        fieldVisibility = JsonAutoDetect.Visibility.ANY,
+        getterVisibility = JsonAutoDetect.Visibility.NONE,
+        setterVisibility = JsonAutoDetect.Visibility.NONE,
         isGetterVisibility = JsonAutoDetect.Visibility.NONE
 )
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -47,7 +43,9 @@ public class LabelInfo {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<String> taggedEntities = new ArrayList<>();
 
-    /** CSS hex colour chosen by the user. Null means use the default theme colour. */
+    /**
+     * CSS hex colour chosen by the user. Null means use the default theme colour.
+     */
     private String color;
 
     /**
@@ -62,11 +60,13 @@ public class LabelInfo {
      */
     private Boolean removed;
 
-    /** For Jackson deserialization. */
+    /**
+     * For Jackson deserialization.
+     */
     private LabelInfo() {
     }
 
-    public LabelInfo(String name, long nodeCount, List<String> coLabel,  List<PropertyInfo> properties) {
+    public LabelInfo(String name, long nodeCount, List<String> coLabel, List<PropertyInfo> properties) {
         this.name = name;
         this.nodeCount = nodeCount;
         this.coLabels = coLabel;
@@ -150,12 +150,12 @@ public class LabelInfo {
         return removed;
     }
 
-    public void setRemoved(Boolean removed) {
-        this.removed = removed;
-    }
-
     @JsonIgnore
     public boolean isRemoved() {
         return Boolean.TRUE.equals(removed);
+    }
+
+    public void setRemoved(Boolean removed) {
+        this.removed = removed;
     }
 }

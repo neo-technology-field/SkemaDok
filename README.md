@@ -245,8 +245,9 @@ What is preserved:
 
 What is not preserved:
 
-- Property values are placeholders (`<Label>_<index>` for `id`, type-appropriate stubs for everything else). The data
-  shape is faithful; the data itself is not.
+- Property values are synthetic, not the source values: unique/id properties vary by index, and other properties
+  reproduce their captured cardinality — an exact distinct-value count cycles `value_<n>` within that count, while a
+  capped or missing count produces one value per node. The data shape is faithful; the data itself is not.
 - Multi-label nodes are flattened — each label gets its own disjoint pool, and multi-label `Connection` rows use the
   alphabetically-first label on each side.
 - Per-source fan-out is uniform random; degree distributions from the source database are not reproduced.
@@ -295,7 +296,8 @@ neo4j-admin database import full \
 Use `--database` to customise the database name written into the scripts.
 
 Use `--dry-run` to print the scaled plan without writing anything. The same scale and topology caveats that apply to
-`seed` apply here — property values are placeholders, degree distributions are uniform random.
+`seed` apply here — property values are synthetic (distinct-value counts are honoured where captured), degree
+distributions are uniform random.
 
 ---
 
