@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.neo4j.skemadok.cli.CollectCommand;
 import com.neo4j.skemadok.cli.CollectorCommand;
-import com.neo4j.skemadok.collector.SchemaCollector;
 import picocli.CommandLine;
 
 /**
@@ -19,13 +18,11 @@ public class CollectorApplication {
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        var collector = new SchemaCollector();
-
         CommandLine.IFactory factory = new CommandLine.IFactory() {
             @Override
             public <K> K create(Class<K> clazz) throws Exception {
                 if (clazz == CollectCommand.class) {
-                    return clazz.cast(new CollectCommand(collector, objectMapper));
+                    return clazz.cast(new CollectCommand(objectMapper));
                 }
                 return CommandLine.defaultFactory().create(clazz);
             }

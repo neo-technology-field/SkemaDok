@@ -17,6 +17,20 @@ public class SchemaCollector {
 
     private static final Logger log = LoggerFactory.getLogger(SchemaCollector.class);
 
+    private final boolean collectDistinctValueCounts;
+    private final int distinctValueCap;
+
+    /**
+     * @param collectDistinctValueCounts whether to collect a capped distinct-value count per
+     *                                    scalar node property (see {@link DistinctValueCounter})
+     * @param distinctValueCap           cap used by the distinct-value-count query; counts above
+     *                                   this are reported as capped rather than exact
+     */
+    public SchemaCollector(boolean collectDistinctValueCounts, int distinctValueCap) {
+        this.collectDistinctValueCounts = collectDistinctValueCounts;
+        this.distinctValueCap = distinctValueCap;
+    }
+
     /**
      * A single row from db.schema.nodeTypeProperties() after UNWIND, carrying the original
      * nodeLabels size so Java can distinguish single-label rows (authoritative for mandatory)
@@ -240,6 +254,7 @@ public class SchemaCollector {
         // or only seen in property-free combinations (propertyName=null in the result).
         // In both cases there is no structural signal to distinguish TAG from ENTITY.
         var noPropertyEvidence = new HashSet<String>();
+        var distinctValueCounter = new DistinctValueCounter(collectDistinctValueCounts, distinctValueCap);
 
         for (var entry : rawByLabel.entrySet()) {
             var label = entry.getKey();
@@ -250,7 +265,10 @@ public class SchemaCollector {
             if (rows.stream().allMatch(r -> r.propertyName().isBlank())) {
                 noPropertyEvidence.add(label);
             }
-            properties.put(label, mergePropertiesByName(rows));
+            var labelProperties = mergePropertiesByName(rows).stream()
+                    .map(property -> distinctValueCounter.count(session, label, property))
+                    .toList();
+            properties.put(label, labelProperties);
         }
 
         return new LabelSchema(properties, appearsAlone, noPropertyEvidence);
@@ -314,7 +332,8 @@ public class SchemaCollector {
      */
     private RawPropertyRow toRawPropertyRow(org.neo4j.driver.Record record, int labelCount) {
         var typesValue = record.get("propertyTypes");
-        var types = typesValue.isNull() ? List.<String>of() : typesValue.asList(Value::asString);
+        var types = typesValue.isNull() ? List.<String>of()
+                : PropertyType.legacyNamesOf(typesValue.asList(Value::asString));
         return new RawPropertyRow(
                 record.get("propertyName").asString(""),
                 types,
@@ -472,7 +491,7 @@ public class SchemaCollector {
      */
     private RelationshipTypeInfo collectSingleRelType(Session session, String typeName) {
 
-        var escaped = typeName.replace("`", "``");
+        var escaped = CypherIdentifiers.escape(typeName);
 
         var rows = session.executeRead(tx -> tx.run(
                 "MATCH (s)-[r:`" + escaped + "`]->(e) " +
@@ -491,7 +510,7 @@ public class SchemaCollector {
                 .filter(r -> !r.get("propKey").asString().isBlank())
                 .map(r -> {
                     var propName = r.get("propKey").asString();
-                    var types = r.get("types").asList(Value::asString).stream().sorted().toList();
+                    var types = PropertyType.legacyNamesOf(r.get("types").asList(Value::asString));
                     var seen = r.get("seen").asLong();
                     var nullable = totalCount > 1000 || seen < totalCount;
                     return new PropertyInfo(propName, types, nullable);
@@ -566,7 +585,7 @@ public class SchemaCollector {
         var mergedProps = new LinkedHashMap<String, PropertyInfo>();
 
         for (var representative : representatives) {
-            var escaped = representative.replace("`", "``");
+            var escaped = CypherIdentifiers.escape(representative);
             try {
                 var connRows = session.executeRead(tx -> tx.run(
                         "MATCH (s)-[r:`" + escaped + "`]->(e) " +
@@ -591,7 +610,7 @@ public class SchemaCollector {
                     if (propName.isBlank()) {
                         continue;
                     }
-                    var types = row.get("types").asList(Value::asString).stream().sorted().toList();
+                    var types = PropertyType.legacyNamesOf(row.get("types").asList(Value::asString));
                     mergedProps.merge(propName, new PropertyInfo(propName, types, true),
                             (existing, incoming) -> {
                                 var merged = new ArrayList<>(existing.types());

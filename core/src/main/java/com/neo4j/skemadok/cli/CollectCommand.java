@@ -71,11 +71,19 @@ public class CollectCommand implements Callable<Integer> {
                     + "use 0 to disable grouping entirely. (default: ${DEFAULT-VALUE})")
     private int groupThreshold;
 
-    private final SchemaCollector collector;
+    @Option(names = {"--distinct-value-counts"}, negatable = true, defaultValue = "true",
+            description = "Collect a capped distinct-value count per scalar node property "
+                    + "(default: ${DEFAULT-VALUE}). Disable with --no-distinct-value-counts.")
+    private boolean distinctValueCounts;
+
+    @Option(names = {"--distinct-value-cap"}, defaultValue = "1000",
+            description = "Cap for the distinct-value-count query; properties with more distinct "
+                    + "values than this are reported as capped rather than exact. (default: ${DEFAULT-VALUE})")
+    private int distinctValueCap;
+
     private final ObjectMapper objectMapper;
 
-    public CollectCommand(SchemaCollector collector, ObjectMapper objectMapper) {
-        this.collector = collector;
+    public CollectCommand(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
@@ -86,6 +94,7 @@ public class CollectCommand implements Callable<Integer> {
             AuthToken authToken = authOptions.token != null
                     ? AuthTokens.bearer(authOptions.token)
                     : AuthTokens.basic(authOptions.basic.username, new String(authOptions.basic.password));
+            var collector = new SchemaCollector(distinctValueCounts, distinctValueCap);
             SchemaDocument doc = collector.collect(uri, authToken, database, groupThreshold);
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(outputFile.toFile(), doc);
 

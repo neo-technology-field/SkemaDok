@@ -1,5 +1,6 @@
 package com.neo4j.skemadok.bulk;
 
+import com.neo4j.skemadok.model.PropertyType;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
@@ -30,20 +31,28 @@ final class ParquetTypeMapper {
         if (types == null || types.size() != 1) {
             return "STRING";
         }
-        return switch (types.getFirst()) {
-            case "Long" -> "LONG";
-            case "Integer", "Int" -> "INT";
-            case "Double", "Float" -> "FLOAT";
-            case "Boolean" -> "BOOLEAN";
-            case "Date" -> "DATE";
-            case "LocalDateTime" -> "LOCALDATETIME";
-            case "DateTime", "ZonedDateTime" -> "DATETIME";
-            case "Time" -> "TIME";
-            case "LocalTime" -> "LOCALTIME";
-            case "StringArray" -> "STRING[]";
-            case "LongArray", "IntegerArray" -> "LONG[]";
-            case "DoubleArray", "FloatArray" -> "FLOAT[]";
-            case "BooleanArray" -> "BOOLEAN[]";
+        return PropertyType.parse(types.getFirst())
+                .map(ParquetTypeMapper::neo4jTypeSuffix)
+                .orElse("STRING");
+    }
+
+    private static String neo4jTypeSuffix(PropertyType.Parsed parsed) {
+        var scalarSuffix = switch (parsed.base()) {
+            case LONG -> "LONG";
+            case DOUBLE -> "FLOAT";
+            case BOOLEAN -> "BOOLEAN";
+            case DATE -> "DATE";
+            case LOCAL_DATE_TIME -> "LOCALDATETIME";
+            case DATE_TIME -> "DATETIME";
+            case TIME -> "TIME";
+            case LOCAL_TIME -> "LOCALTIME";
+            case STRING, DURATION, POINT -> "STRING";
+        };
+        if (!parsed.array()) {
+            return scalarSuffix;
+        }
+        return switch (parsed.base()) {
+            case STRING, LONG, DOUBLE, BOOLEAN -> scalarSuffix + "[]";
             default -> "STRING";
         };
     }
@@ -53,26 +62,33 @@ final class ParquetTypeMapper {
      * neo4j-admin type hint (e.g. {@code age:LONG}).
      */
     static Type optionalPropertyField(String columnName, List<String> types) {
-        var skemaDokType = (types == null || types.size() != 1)
-                ? "String" : types.getFirst();
-        return switch (skemaDokType) {
-            case "Long", "Integer", "Int" ->
+        return switch (scalarType(types)) {
+            case LONG ->
                     Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.OPTIONAL)
                             .named(columnName);
-            case "Double" ->
+            case DOUBLE ->
                     Types.primitive(PrimitiveType.PrimitiveTypeName.DOUBLE, Type.Repetition.OPTIONAL)
                             .named(columnName);
-            case "Float" ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.FLOAT, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case "Boolean" ->
+            case BOOLEAN ->
                     Types.primitive(PrimitiveType.PrimitiveTypeName.BOOLEAN, Type.Repetition.OPTIONAL)
                             .named(columnName);
-            default ->
+            case null, default ->
                     Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
                             .as(LogicalTypeAnnotation.stringType())
                             .named(columnName);
         };
+    }
+
+    /**
+     * The single non-array type observed for a property, or {@code null} for schema-drift
+     * (multiple observed types), array, or unrecognized properties — all of which fall back to
+     * a plain string column.
+     */
+    private static PropertyType scalarType(List<String> types) {
+        if (types == null || types.size() != 1) {
+            return null;
+        }
+        return PropertyType.scalarOf(types.getFirst()).orElse(null);
     }
 
     /**

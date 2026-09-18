@@ -8,7 +8,6 @@ import com.neo4j.skemadok.cli.CollectCommand;
 import com.neo4j.skemadok.cli.MergeCommand;
 import com.neo4j.skemadok.cli.SeedBulkCommand;
 import com.neo4j.skemadok.cli.SeedCommand;
-import com.neo4j.skemadok.collector.SchemaCollector;
 import com.neo4j.skemadok.generator.FreemarkerRenderer;
 import com.neo4j.skemadok.merge.SchemaMerger;
 import com.neo4j.skemadok.seeder.SchemaSeeder;
@@ -34,18 +33,13 @@ public class AppConfig {
     // They are registered here so the Spring DI factory in SkemaDokApplication can resolve them.
 
     @Bean
-    public SchemaCollector schemaCollector() {
-        return new SchemaCollector();
-    }
-
-    @Bean
     public SchemaMerger schemaMerger() {
         return new SchemaMerger();
     }
 
     @Bean
-    public CollectCommand collectCommand(SchemaCollector schemaCollector, ObjectMapper objectMapper) {
-        return new CollectCommand(schemaCollector, objectMapper);
+    public CollectCommand collectCommand(ObjectMapper objectMapper) {
+        return new CollectCommand(objectMapper);
     }
 
     @Bean

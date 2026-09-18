@@ -1,6 +1,7 @@
 package com.neo4j.skemadok.seeder;
 
 import com.neo4j.skemadok.model.PropertyInfo;
+import com.neo4j.skemadok.model.PropertyType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,57 +46,84 @@ public class PlaceholderValueGenerator implements PropertyValueGenerator {
     }
 
     private static Object generatePlaceholder(String type) {
-        return switch (type) {
-            case "Long", "Integer", "Int" -> 0L;
-            case "Double", "Float" -> 0.0d;
-            case "Boolean" -> Boolean.FALSE;
-            case "Date" -> DATE_BASE;
-            case "DateTime", "ZonedDateTime" -> ZONED_BASE;
-            case "LocalDateTime" -> LOCAL_BASE;
-            case "Time" -> OFFSET_TIME_BASE;
-            case "LocalTime" -> LOCAL_TIME_BASE;
-            case "Point", "Duration" -> null;
-            case "StringArray" -> List.of("text");
-            case "LongArray", "IntegerArray" -> List.of(0L);
-            case "DoubleArray", "FloatArray" -> List.of(0.0d);
-            case "BooleanArray" -> List.of(Boolean.FALSE);
-            default -> "text";
+        // Optional.map would swallow a legitimate null result (POINT/DURATION below) into
+        // empty, so branch explicitly instead of map().orElse(...).
+        var parsed = PropertyType.parse(type);
+        return parsed.isPresent() ? generatePlaceholder(parsed.get()) : "text";
+    }
+
+    private static Object generatePlaceholder(PropertyType.Parsed parsed) {
+        if (parsed.array()) {
+            return switch (parsed.base()) {
+                case STRING -> List.of("text");
+                case LONG -> List.of(0L);
+                case DOUBLE -> List.of(0.0d);
+                case BOOLEAN -> List.of(Boolean.FALSE);
+                default -> "text";
+            };
+        }
+        return switch (parsed.base()) {
+            case LONG -> 0L;
+            case DOUBLE -> 0.0d;
+            case BOOLEAN -> Boolean.FALSE;
+            case DATE -> DATE_BASE;
+            case DATE_TIME -> ZONED_BASE;
+            case LOCAL_DATE_TIME -> LOCAL_BASE;
+            case TIME -> OFFSET_TIME_BASE;
+            case LOCAL_TIME -> LOCAL_TIME_BASE;
+            case POINT, DURATION -> null;
+            case STRING -> "text";
         };
     }
 
     private static Object generateUnique(String ownerName, PropertyInfo property, String type, long index) {
-        return switch (type) {
-            case "Long", "Integer", "Int" -> index;
-            case "Double", "Float" -> (double) index;
-            case "Boolean" -> {
+        var parsed = PropertyType.parse(type);
+        if (parsed.isEmpty()) {
+            return String.valueOf(index);
+        }
+        return generateUnique(ownerName, property, type, parsed.get(), index);
+    }
+
+    private static Object generateUnique(
+            String ownerName, PropertyInfo property, String type, PropertyType.Parsed parsed, long index) {
+
+        if (parsed.array()) {
+            return switch (parsed.base()) {
+                case STRING -> List.of(String.valueOf(index));
+                case LONG -> List.of(index);
+                case DOUBLE -> List.of((double) index);
+                case BOOLEAN -> {
+                    log.warn("Property {}.{} is BooleanArray-typed and participates in a uniqueness "
+                            + "constraint; cannot vary by index. Falling back to a non-unique value.",
+                            ownerName, property.name());
+                    yield List.of(Boolean.FALSE);
+                }
+                default -> String.valueOf(index);
+            };
+        }
+        return switch (parsed.base()) {
+            case LONG -> index;
+            case DOUBLE -> (double) index;
+            case BOOLEAN -> {
                 log.warn("Property {}.{} is Boolean-typed and participates in a uniqueness constraint; "
                         + "uniqueness across more than two entities is unsatisfiable for booleans. "
                         + "Falling back to a non-unique value — the constraint will fail to create.",
                         ownerName, property.name());
                 yield Boolean.FALSE;
             }
-            case "Date" -> DATE_BASE.plusDays(index);
-            case "DateTime", "ZonedDateTime" -> ZONED_BASE.plus(Duration.ofSeconds(index));
-            case "LocalDateTime" -> LOCAL_BASE.plus(Duration.ofSeconds(index));
-            case "Time" -> OFFSET_TIME_BASE.plus(Duration.ofSeconds(index % 86400));
-            case "LocalTime" -> LOCAL_TIME_BASE.plus(Duration.ofSeconds(index % 86400));
-            case "Point", "Duration" -> {
+            case DATE -> DATE_BASE.plusDays(index);
+            case DATE_TIME -> ZONED_BASE.plus(Duration.ofSeconds(index));
+            case LOCAL_DATE_TIME -> LOCAL_BASE.plus(Duration.ofSeconds(index));
+            case TIME -> OFFSET_TIME_BASE.plus(Duration.ofSeconds(index % 86400));
+            case LOCAL_TIME -> LOCAL_TIME_BASE.plus(Duration.ofSeconds(index % 86400));
+            case POINT, DURATION -> {
                 log.warn("Property {}.{} of type {} participates in a uniqueness constraint but the "
                         + "seeder has no per-index generator for this type. Property will be skipped; "
                         + "the constraint will fail to create.",
                         ownerName, property.name(), type);
                 yield null;
             }
-            case "StringArray" -> List.of(String.valueOf(index));
-            case "LongArray", "IntegerArray" -> List.of(index);
-            case "DoubleArray", "FloatArray" -> List.of((double) index);
-            case "BooleanArray" -> {
-                log.warn("Property {}.{} is BooleanArray-typed and participates in a uniqueness "
-                        + "constraint; cannot vary by index. Falling back to a non-unique value.",
-                        ownerName, property.name());
-                yield List.of(Boolean.FALSE);
-            }
-            default -> String.valueOf(index);
+            case STRING -> String.valueOf(index);
         };
     }
 

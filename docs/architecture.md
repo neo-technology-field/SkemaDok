@@ -96,6 +96,10 @@ across merges). The merge identity key per entity type is `name`.
                     // structural
                     "nullable": false,
                     // structural
+                    "distinctValueCount": 42,
+                    // structural — capped dedupe count, omitted when disabled or array-typed
+                    "distinctValueCountCapped": false,
+                    // structural — true when distinctValueCount is a lower bound, not exact
                     "description": ""
                     // annotation
                 }
@@ -233,6 +237,29 @@ label. TAGs with zero or multiple ENTITY co-labels are left for manual annotatio
 **Manual override**: users may change any role via the AnnotationPanel. `SchemaMerger`
 preserves the role through re-collect → merge cycles (role is treated as a user annotation
 once set).
+
+### Distinct value counts
+
+For each scalar node property, `SchemaCollector` runs a capped dedupe query
+(`DistinctValueCounter`) instead of an unbounded `count(DISTINCT ...)`:
+
+```cypher
+MATCH (n:`Label`) WHERE n[$property] IS NOT NULL
+WITH DISTINCT n[$property] AS v LIMIT $cap+1
+RETURN count(v) AS distinctCount
+```
+
+`WITH DISTINCT ... LIMIT cap+1` dedupes while streaming and stops as soon as `cap+1` distinct
+values have been seen. A result `<= cap` is exact; a result of `cap+1` means "more than
+`cap`" and is reported as `distinctValueCount = cap`, `distinctValueCountCapped = true` — a
+lower bound rather than a possibly-misleading exact number. Array-typed properties (any type
+ending `Array`) are skipped entirely: distinctness over array values is both expensive and not
+a meaningful cardinality signal.
+
+Enabled by default; `CollectCommand` exposes `--no-distinct-value-counts` to disable it and
+`--distinct-value-cap` (default `1000`) to change the cap. Relationship-type properties are
+not covered — they are already collected from a `LIMIT 1000` sample, so any distinct count
+there is trivially bounded by the sample size.
 
 ### Authentication
 

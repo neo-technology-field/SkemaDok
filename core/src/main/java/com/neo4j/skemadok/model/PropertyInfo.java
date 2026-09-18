@@ -16,6 +16,8 @@ public record PropertyInfo(
         String name,
         List<String> types,
         boolean nullable,
+        Long distinctValueCount,
+        boolean distinctValueCountCapped,
         String description,
         String dataSource
 ) {
@@ -28,16 +30,29 @@ public record PropertyInfo(
         }
     }
 
-    /** Structural constructor — annotation fields default to empty strings. */
+    /** Structural constructor — annotation and distinct-value-count fields default to unset. */
     public PropertyInfo(String name, List<String> types, boolean nullable) {
-        this(name, types, nullable, "", "");
+        this(name, types, nullable, null, false, "", "");
+    }
+
+    /** Structural + annotation constructor — distinct-value-count fields default to unset. */
+    public PropertyInfo(String name, List<String> types, boolean nullable, String description, String dataSource) {
+        this(name, types, nullable, null, false, description, dataSource);
     }
 
     public PropertyInfo withNullable(boolean nullable) {
-        return new PropertyInfo(name, types, nullable, description, dataSource);
+        return new PropertyInfo(name, types, nullable, distinctValueCount, distinctValueCountCapped, description, dataSource);
     }
 
     public PropertyInfo withAnnotations(String description, String dataSource) {
-        return new PropertyInfo(name, types, nullable, description, dataSource);
+        return new PropertyInfo(name, types, nullable, distinctValueCount, distinctValueCountCapped, description, dataSource);
+    }
+
+    /**
+     * Attaches a distinct-value count collected via a capped dedupe query. {@code capped} is
+     * true when the query hit its cap — the count is a lower bound, not an exact value.
+     */
+    public PropertyInfo withDistinctValueCount(long distinctValueCount, boolean capped) {
+        return new PropertyInfo(name, types, nullable, distinctValueCount, capped, description, dataSource);
     }
 }

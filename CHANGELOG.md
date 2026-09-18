@@ -24,3 +24,4 @@
 ## [0.7.0] — unreleased
 
 - UI: improved lay-outing
+- collector: collect distinct counts

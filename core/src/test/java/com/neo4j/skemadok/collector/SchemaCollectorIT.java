@@ -145,6 +145,19 @@ class SchemaCollectorIT {
             // ---- Constraint (causes extra rows in nodeTypeProperties) -----------
             session.run("CREATE CONSTRAINT person_name_unique FOR (p:Person) REQUIRE p.name IS UNIQUE");
 
+            // ---- Distinct-value-count testing -----------------------------------
+            // Three distinct 'kind' values (one repeated) on single-label nodes → exact count.
+            // 'tags' (StringArray) appears on only one node and must be excluded from counting.
+            session.run("CREATE (:MetricEvent {kind: 'CPU'})");
+            session.run("CREATE (:MetricEvent {kind: 'Memory'})");
+            session.run("CREATE (:MetricEvent {kind: 'CPU'})");
+            session.run("CREATE (:MetricEvent {kind: 'Disk', tags: ['ssd', 'nvme']})");
+
+            // Five distinct 'code' values — used with a cap of 3 to exercise the capped path.
+            for (int i = 1; i <= 5; i++) {
+                session.run("CREATE (:HighCardinality {code: 'C" + i + "'})");
+            }
+
             // ---- Parameterized relationship types (ParameterisedGroups tests) ---
             // 12 PROMOTED_N variants between Buyer and Listing trigger the per-group scan path
             // (collect() uses threshold=2, so 12 variants ≥ 2 → group detected).
@@ -368,6 +381,49 @@ class SchemaCollectorIT {
     }
 
     // =========================================================================
+    // Distinct value counts
+    // =========================================================================
+
+    @Nested
+    class DistinctValueCounts {
+
+        @Test
+        void distinctCountUnderCapIsExact() {
+            // CPU, Memory, Disk = 3 distinct 'kind' values (one CPU repeated).
+            var metricEvent = findLabel(collect(), "MetricEvent");
+            var kind = findProperty(metricEvent, "kind");
+            assertEquals(3L, kind.distinctValueCount());
+            assertFalse(kind.distinctValueCountCapped());
+        }
+
+        @Test
+        void arrayTypedPropertyIsExcludedFromDistinctCounting() {
+            var metricEvent = findLabel(collect(), "MetricEvent");
+            var tags = findProperty(metricEvent, "tags");
+            assertNull(tags.distinctValueCount(),
+                    "Array-typed property 'tags' must be excluded from distinct-value counting");
+        }
+
+        @Test
+        void distinctCountOverCapIsReportedAsCappedAtTheCapValue() {
+            // 5 distinct 'code' values with a cap of 3 must report capped=true, count=3.
+            var highCardinality = findLabel(collectWithDistinctValueCap(3), "HighCardinality");
+            var code = findProperty(highCardinality, "code");
+            assertEquals(3L, code.distinctValueCount());
+            assertTrue(code.distinctValueCountCapped());
+        }
+
+        @Test
+        void distinctCountingCanBeDisabled() {
+            var doc = new SchemaCollector(false, 1000).collect(neo4j.getBoltUrl(),
+                    AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
+            var metricEvent = findLabel(doc, "MetricEvent");
+            var kind = findProperty(metricEvent, "kind");
+            assertNull(kind.distinctValueCount(), "Distinct-value counting was disabled — count must stay unset");
+        }
+    }
+
+    // =========================================================================
     // Infrastructure
     // =========================================================================
 
@@ -452,7 +508,13 @@ class SchemaCollectorIT {
 
     private SchemaDocument collect() {
         // Threshold=2 keeps the test data unaffected while still exercising the grouping path.
-        return new SchemaCollector().collect(neo4j.getBoltUrl(), AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
+        return new SchemaCollector(true, 1000).collect(neo4j.getBoltUrl(),
+                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
+    }
+
+    private SchemaDocument collectWithDistinctValueCap(int cap) {
+        return new SchemaCollector(true, cap).collect(neo4j.getBoltUrl(),
+                AuthTokens.basic("neo4j", ADMIN_PASSWORD), "neo4j", 2);
     }
 
     private LabelInfo findLabel(SchemaDocument doc, String name) {
