@@ -6,63 +6,59 @@
   - Hollow open-triangle arrowhead (UML generalisation style)
   - Muted colour so it reads as structural metadata, not data flow
 
-  Reuses the same bboxEdgePoint geometry as PolylineEdge but without
-  waypoints — inheritance edges are always straight lines.
+  Routed the same way as a relationship edge: when the layout has produced
+  bend points for it the line follows them as a polyline and lands flush on
+  the border, otherwise it runs straight to the anchor SchemaGraph.vue
+  assigned it (see useConnectionPoints.js). Bends are not user-editable here —
+  an inheritance edge is structural, so it is only ever routed by the layout.
 -->
 <template>
   <g v-if="nodeGeometry" class="inheritance-edge">
-    <line
-      :x1="start.x" :y1="start.y"
-      :x2="end.x"   :y2="end.y"
-      :stroke="selected ? '#93c5fd' : '#6b7db3'"
-      stroke-width="1.5"
-      stroke-dasharray="6 4"
+    <polyline
+        :points="svgPoints"
+        :stroke="selected ? '#93c5fd' : '#6b7db3'"
+        fill="none"
+        stroke-dasharray="6 4"
+        stroke-width="1.5"
     />
     <polygon
-      v-if="arrowPolygon"
-      :points="arrowPolygon"
-      fill="none"
-      :stroke="selected ? '#93c5fd' : '#6b7db3'"
-      stroke-width="1.5"
-      stroke-linejoin="round"
+        v-if="arrowPolygon"
+        :points="arrowPolygon"
+        :stroke="selected ? '#93c5fd' : '#6b7db3'"
+        fill="none"
+        stroke-linejoin="round"
+        stroke-width="1.5"
     />
   </g>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useVueFlow } from '@vue-flow/core'
+import {computed, inject} from 'vue'
+import {useVueFlow} from '@vue-flow/core'
+import {projectOntoBorder, resolveAnchor} from '../composables/useConnectionPoints.js'
 
 const props = defineProps({
-  id:       { type: String,  required: true },
-  source:   String,
-  target:   String,
-  sourceX:  { type: Number, required: true },
-  sourceY:  { type: Number, required: true },
-  targetX:  { type: Number, required: true },
-  targetY:  { type: Number, required: true },
-  selected: { type: Boolean, default: false }
+  id: {type: String, required: true},
+  source: String,
+  target: String,
+  sourceX: {type: Number, required: true},
+  sourceY: {type: Number, required: true},
+  targetX: {type: Number, required: true},
+  targetY: {type: Number, required: true},
+  data: Object,
+  selected: {type: Boolean, default: false}
 })
 
-const { findNode } = useVueFlow()
+const {findNode} = useVueFlow()
 
-function bboxEdgePoint(cx, cy, w, h, tx, ty) {
-  const dx = tx - cx
-  const dy = ty - cy
-  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: cx, y: cy }
-  const t = Math.min(
-    (w / 2) / (Math.abs(dx) || Infinity),
-    (h / 2) / (Math.abs(dy) || Infinity)
-  )
-  return { x: cx + dx * t, y: cy + dy * t }
-}
+const localWaypoints = inject('localWaypoints')
 
 const nodeGeometry = computed(() => {
   const src = findNode(props.source)
   const tgt = findNode(props.target)
-  const sw = src?.data?.groupWidth  ?? src?.dimensions?.width
+  const sw = src?.data?.groupWidth ?? src?.dimensions?.width
   const sh = src?.data?.groupHeight ?? src?.dimensions?.height
-  const tw = tgt?.data?.groupWidth  ?? tgt?.dimensions?.width
+  const tw = tgt?.data?.groupWidth ?? tgt?.dimensions?.width
   const th = tgt?.data?.groupHeight ?? tgt?.dimensions?.height
   if (!sw || !sh || !tw || !th) return null
   return {
@@ -75,64 +71,61 @@ const nodeGeometry = computed(() => {
   }
 })
 
-// Overlap-aware endpoints: when the two boxes share an axis range, the edge
-// runs level (horizontal or vertical) through the overlap. Falls back to the
-// centre-to-centre ray clip when boxes are diagonally separated.
+const waypoints = computed(() => localWaypoints?.value?.[props.id] ?? [])
+
+// A routed edge derives its endpoints from its own bends and recovers the route port position. Otherwise it ends on the anchor from SchemaGraph.vue, or on box centres before anchors exist.
 const endpoints = computed(() => {
   const g = nodeGeometry.value
   if (!g) {
     return {
-      start: { x: props.sourceX, y: props.sourceY },
-      end:   { x: props.targetX, y: props.targetY }
+      start: {x: props.sourceX, y: props.sourceY},
+      end: {x: props.targetX, y: props.targetY}
     }
   }
-  const sLeft = g.scx - g.sw / 2, sRight = g.scx + g.sw / 2
-  const sTop  = g.scy - g.sh / 2, sBot   = g.scy + g.sh / 2
-  const tLeft = g.tcx - g.tw / 2, tRight = g.tcx + g.tw / 2
-  const tTop  = g.tcy - g.th / 2, tBot   = g.tcy + g.th / 2
+  const sourceBox = {cx: g.scx, cy: g.scy, w: g.sw, h: g.sh}
+  const targetBox = {cx: g.tcx, cy: g.tcy, w: g.tw, h: g.th}
 
-  const yOverlap = Math.min(sBot, tBot) - Math.max(sTop, tTop)
-  const xOverlap = Math.min(sRight, tRight) - Math.max(sLeft, tLeft)
-  const dx = g.tcx - g.scx
-  const dy = g.tcy - g.scy
-
-  if (yOverlap > 0 && Math.abs(dx) >= Math.abs(dy)) {
-    const y = (Math.max(sTop, tTop) + Math.min(sBot, tBot)) / 2
-    const sx = dx >= 0 ? sRight : sLeft
-    const ex = dx >= 0 ? tLeft  : tRight
-    return { start: { x: sx, y }, end: { x: ex, y } }
+  const pts = waypoints.value
+  if (pts.length > 0) {
+    return {
+      start: projectOntoBorder(sourceBox, pts[0]),
+      end: projectOntoBorder(targetBox, pts[pts.length - 1])
+    }
   }
 
-  if (xOverlap > 0 && Math.abs(dy) > Math.abs(dx)) {
-    const x = (Math.max(sLeft, tLeft) + Math.min(sRight, tRight)) / 2
-    const sy = dy >= 0 ? sBot : sTop
-    const ey = dy >= 0 ? tTop : tBot
-    return { start: { x, y: sy }, end: { x, y: ey } }
+  const sourceAnchor = props.data?.sourceAnchor
+  const targetAnchor = props.data?.targetAnchor
+  if (sourceAnchor && targetAnchor) {
+    return {
+      start: resolveAnchor(sourceBox, sourceAnchor),
+      end: resolveAnchor(targetBox, targetAnchor)
+    }
   }
-
   return {
-    start: bboxEdgePoint(g.scx, g.scy, g.sw, g.sh, g.tcx, g.tcy),
-    end:   bboxEdgePoint(g.tcx, g.tcy, g.tw, g.th, g.scx, g.scy)
+    start: {x: g.scx, y: g.scy},
+    end: {x: g.tcx, y: g.tcy}
   }
 })
 
-const start = computed(() => endpoints.value.start)
-const end   = computed(() => endpoints.value.end)
+const allPoints = computed(() => [endpoints.value.start, ...waypoints.value, endpoints.value.end])
 
-// Hollow open triangle — UML generalisation arrowhead
+const svgPoints = computed(() => allPoints.value.map(p => `${p.x},${p.y}`).join(' '))
+
+// Hollow open triangle — UML generalisation arrowhead, aligned to the final segment so it points correctly on a routed (bent) edge too.
 const arrowPolygon = computed(() => {
-  const s = start.value
-  const e = end.value
+  const pts = allPoints.value
+  const s = pts[pts.length - 2]
+  const e = pts[pts.length - 1]
   const dx = e.x - s.x
   const dy = e.y - s.y
   const len = Math.sqrt(dx * dx + dy * dy)
   if (len < 1) return null
   const nx = dx / len
   const ny = dy / len
-  const size  = 12
+  const size = 12
   const theta = Math.PI / 6   // 30° half-angle → slimmer than filled arrow
-  const cos   = Math.cos(theta)
-  const sin   = Math.sin(theta)
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
   const lx = e.x - size * (nx * cos + ny * sin)
   const ly = e.y - size * (ny * cos - nx * sin)
   const rx = e.x - size * (nx * cos - ny * sin)

@@ -1,8 +1,8 @@
 package com.neo4j.skemadok.cli;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neo4j.skemadok.generator.DocumentGenerator;
 import com.neo4j.skemadok.model.SchemaDocument;
+import com.neo4j.skemadok.schemafile.SchemaFiles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -25,31 +25,27 @@ import java.util.concurrent.Callable;
 public class GenerateCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(GenerateCommand.class);
-
+    private final List<DocumentGenerator> generators;
+    private final SchemaFiles files;
     @Option(names = {"-s", "--schema"}, required = true,
             description = "Path to the enriched schema JSON file")
     private Path schemaFile;
-
     @Option(names = {"-f", "--format"}, defaultValue = "asciidoc",
             description = "Output format: asciidoc, markdown (default: ${DEFAULT-VALUE})")
     private String format;
-
     @Option(names = {"-o", "--output"},
             description = "Output file path (default: schema-doc.adoc or schema-doc.md)")
     private Path outputFile;
 
-    private final List<DocumentGenerator> generators;
-    private final ObjectMapper objectMapper;
-
-    public GenerateCommand(List<DocumentGenerator> generators, ObjectMapper objectMapper) {
+    public GenerateCommand(List<DocumentGenerator> generators, SchemaFiles files) {
         this.generators = generators;
-        this.objectMapper = objectMapper;
+        this.files = files;
     }
 
     @Override
     public Integer call() {
         try {
-            SchemaDocument doc = objectMapper.readValue(schemaFile.toFile(), SchemaDocument.class);
+            SchemaDocument doc = files.read(schemaFile);
 
             DocumentGenerator generator = generators.stream()
                     .filter(g -> g.getFormat().equalsIgnoreCase(format))

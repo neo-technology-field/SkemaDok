@@ -1,5 +1,13 @@
 package com.neo4j.skemadok.seeder;
 
+import com.neo4j.skemadok.generation.ConstraintDdl;
+import com.neo4j.skemadok.generation.GenerationPlans;
+import com.neo4j.skemadok.generation.IndexDdl;
+import com.neo4j.skemadok.generation.NodeIdRange;
+import com.neo4j.skemadok.generation.NodePropertyPlan;
+import com.neo4j.skemadok.generation.PropertyValueGenerator;
+import com.neo4j.skemadok.generation.SeedOptions;
+import com.neo4j.skemadok.generation.SeedPlan;
 import com.neo4j.skemadok.model.*;
 import org.neo4j.driver.Driver;
 import org.neo4j.driver.Session;
@@ -13,49 +21,33 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
-import static com.neo4j.skemadok.seeder.SeedPlanner.getStringRelationshipTypeInfoMap;
+import static com.neo4j.skemadok.seeder.SeedPlanner.relationshipTypesByName;
 
 /**
  * Runs a {@link SeedPlan} against a live Neo4j {@link Driver}.
  *
- * <p><b>Pipeline</b> (order is intentional):
+ * Pipeline order:
  * <ol>
- *   <li>Drop existing data or verify the target is empty.</li>
- *   <li>Replay constraints before writing nodes so violations surface early.</li>
- *   <li>Build {@code __seedId} indexes — only for labels used in rel endpoint MATCHes
- *       and TAG ordering, not every label.</li>
- *   <li>Seed nodes → apply tag labels → seed relationships.</li>
- *   <li>Remove {@code __seedId}; replay schema indexes; drop {@code __seedId} indexes.</li>
+ *   <li>Drop existing data or verify that the target is empty.</li>
+ *   <li>Replay constraints before node writes so violations surface early.</li>
+ *   <li>Create {@code __seedId} indexes for labels used in relationship lookups and TAG ordering.</li>
+ *   <li>Create nodes, apply tags and create relationships.</li>
+ *   <li>Remove {@code __seedId}. Replay schema indexes. Drop the {@code __seedId} indexes.</li>
  * </ol>
  *
- * <p><b>{@code __seedId}</b>: a synthetic dense integer assigned to every node at creation
- * time and indexed per label. It makes random node lookup O(1) —
- * {@code MATCH (n:Label {__seedId: k})} — so relationship seeding can assemble batches of
- * random (start, end) pairs in Java and send them as a single {@code UNWIND} per batch.
- * HIERARCHY and TAG labels occupy contiguous slices of the same global space so that a
- * child-label node is reachable from both its own label index and its parent's index under
- * the same key. {@link SeedPlan#labelRanges()} records which slice belongs to each label.
- * See {@code docs/seeding.md} for the full design rationale.
+ * {@code __seedId} is a dense integer on every node, indexed per label. Random endpoint lookup is an
+ * O(1) seek: {@code MATCH (n:Label {__seedId: k})}. Relationship batches sample pairs in Java and
+ * send one {@code UNWIND} per batch. HIERARCHY and TAG labels share the global ID space as
+ * [seeding.md](../../../../../docs/seeding.md) describes.
  *
- * <p><b>Parallel relationship seeding</b> uses the mix-and-batch matrix technique. Start and
- * end seedId spaces are each split into {@value #MATRIX_N} buckets, forming an N×N cell
- * matrix. Cells are grouped into diagonal stripes by {@code (col - row + N) % N}; within a stripe
- * no two cells share a bucket so their node sets are guaranteed disjoint. Each cell runs on its
- * own Java virtual thread; within each cell, UNWIND batches execute as sequential auto-commit
- * transactions each in their own {@link Session} — opening a fresh session per batch prevents
- * causal-consistency bookmarks from accumulating and causing {@code TransientException} on
- * single-server cluster topology (Raft-based even with one node). Stripes execute sequentially —
- * the next stripe starts only after all cells of the current stripe have committed. Self-loops
- * fold the matrix to upper-triangular to avoid mirror-cell deadlocks. See {@link #buildRelMatrix}.
- *
- * <p>Construction is lightweight; {@link #execute} is single-shot.
+ * Parallel relationship seeding uses the mix-and-batch matrix. Start and end ID spaces split into
+ * buckets. Cells group into diagonal stripes, and cells in one stripe never share a node bucket.
  */
 final class SeedExecutor {
 
-    private static final Logger log = LoggerFactory.getLogger(SeedExecutor.class);
-
     static final String SEED_ID = "__seedId";
     static final String SEED_LABEL = "__Seed";
+    private static final Logger log = LoggerFactory.getLogger(SeedExecutor.class);
     private static final int NODE_BATCH = 20_000;
     private static final int NODE_INNER_BATCH = 5_000;
     private static final int TAG_BATCH = 10_000;
@@ -68,7 +60,7 @@ final class SeedExecutor {
     private final SeedOptions options;
 
     private final SplittableRandom random;
-    private UniquenessConstraints uniqueness;
+    private Constraints constraints;
 
     SeedExecutor(Driver driver, PropertyValueGenerator valueGenerator, SeedOptions options) {
         this.driver = driver;
@@ -77,12 +69,112 @@ final class SeedExecutor {
         this.random = new SplittableRandom(options.randomSeed());
     }
 
+    private static String firstPlanType(SeedPlan.RelGroup group) {
+        return group.plans().getFirst().relType();
+    }
+
+    // drop / empty
+
+    private static void logRelGroup(SeedPlan.RelGroup group) {
+        if (group.parameterised() && group.plans().size() > 1) {
+            log.info("Seeding {} relationships across {} instances of {}_{{...}} ({} -> {})",
+                    String.format("%,d", group.totalCount()), group.plans().size(),
+                    group.logicalType(), group.startLabel(), group.endLabel());
+        } else {
+            log.info("Seeding {} relationships of type {} ({} -> {})",
+                    String.format("%,d", group.totalCount()), group.logicalType(),
+                    group.startLabel(), group.endLabel());
+        }
+    }
+
+    /**
+     * Picks a {@code __seedId} uniformly at random across the union of {@code ranges} using
+     * the supplied {@code rng}. The caller must pass the pre-computed {@code totalSize} to
+     * avoid recomputing it per row.
+     */
+    static long sampleSeedId(List<NodeIdRange> ranges, long totalSize, SplittableRandom rng) {
+        var offset = rng.nextLong(totalSize);
+        for (var range : ranges) {
+            var size = range.size();
+            if (offset < size) {
+                return range.startInclusive() + offset;
+            }
+            offset -= size;
+        }
+        throw new IllegalStateException("Sampling offset escaped range list — inconsistent plan state");
+    }
+
+    /**
+     * Carves {@code ranges} into {@code n} equal-capacity sub-range lists. Ranges that straddle
+     * a partition boundary are cut at the boundary point. The last part absorbs any remainder so
+     * the total element count is preserved exactly.
+     *
+     * <p>Used by {@link #buildRelMatrix} to bucket the start and end {@code __seedId} spaces
+     * into the row and column partitions of the rel matrix. Sampling within a partition then
+     * yields seedIds guaranteed to belong to that bucket: no runtime {@code bucket(seedId)}
+     * computation is ever required.
+     */
+    static List<List<NodeIdRange>> splitRanges(List<NodeIdRange> ranges, int n) {
+        var totalSize = 0L;
+        for (var range : ranges) {
+            totalSize += range.size();
+        }
+        var baseSlot = totalSize / n;
+        var extras = totalSize - baseSlot * n;       // round-robin remainder, first `extras` slots get +1
+
+        var parts = new ArrayList<List<NodeIdRange>>(n);
+        var rangeIdx = 0;
+        var rangeOffset = 0L;
+
+        for (int part = 0; part < n; part++) {
+            var currentPart = new ArrayList<NodeIdRange>();
+            var remaining = baseSlot + (part < extras ? 1L : 0L);
+
+            while (remaining > 0 && rangeIdx < ranges.size()) {
+                var range = ranges.get(rangeIdx);
+                var available = range.size() - rangeOffset;
+                var take = Math.min(available, remaining);
+                currentPart.add(new NodeIdRange(range.startInclusive() + rangeOffset,
+                        range.startInclusive() + rangeOffset + take));
+                remaining -= take;
+                rangeOffset += take;
+                if (rangeOffset >= range.size()) {
+                    rangeIdx++;
+                    rangeOffset = 0;
+                }
+            }
+            parts.add(currentPart);
+        }
+        return parts;
+    }
+
+    /**
+     * Sums the sizes of half-open {@code [low, high)} intervals. Returns the number of covered
+     * {@code __seedId} values for matrix pool sizes and per-cell count distribution.
+     */
+    private static long totalRangeSize(List<NodeIdRange> ranges) {
+        if (ranges == null) {
+            return 0L;
+        }
+        return ranges.stream().mapToLong(NodeIdRange::size).sum();
+    }
+
+    // __Seed
+
+    private static Map<String, NodeLabel> indexLabels(NodeLabels labels) {
+        var map = new LinkedHashMap<String, NodeLabel>(labels.size() * 2);
+        for (var label : labels) {
+            map.put(label.name(), label);
+        }
+        return map;
+    }
+
     /**
      * Drives the full seed against {@code plan}. Caller must already have logged the breakdown.
      */
     void execute(SchemaDocument schema, SeedPlan plan) {
-        uniqueness = UniquenessConstraints.from(schema.getConstraints());
-        var labelsByName = indexLabels(schema.getNodeLabels());
+        constraints = schema.constraints();
+        var labelsByName = indexLabels(schema.nodeLabels());
 
         var sessionConfig = SessionConfig.builder().withDatabase(options.database()).build();
         try (var session = driver.session(sessionConfig)) {
@@ -93,7 +185,7 @@ final class SeedExecutor {
             }
 
             createSeedNodeConstraintPhase(session);
-            createConstraintsPhase(session, schema.getConstraints());
+            createConstraintsPhase(session, schema.constraints());
 
             seedNodes(session, plan, labelsByName);
             applyTagsPhase(session, plan);
@@ -101,12 +193,10 @@ final class SeedExecutor {
 
             dropSeedNodeConstraintPhase(session);
             removeSeedNodePhase(session);
-            createSchemaIndexesPhase(session, schema.getIndexes());
+            createSchemaIndexesPhase(session, schema.indexes());
 
         }
     }
-
-    // -------------------------------------------------------- drop / empty
 
     private void drop(Session session) {
         log.info("Dropping existing data...");
@@ -115,6 +205,8 @@ final class SeedExecutor {
         dropExistingConstraints(session);
         dropExistingIndexes(session);
     }
+
+    // nodes
 
     private void dropExistingConstraints(Session session) {
         var names = session.run("SHOW CONSTRAINTS YIELD name").list(r -> r.get("name").asString());
@@ -150,7 +242,7 @@ final class SeedExecutor {
         }
     }
 
-    // --------------------------------------------------------- __Seed
+    // tags
 
     /**
      * Creates a uniqueness constraint on {@code __Seed.__seedId} before any nodes are written.
@@ -178,27 +270,33 @@ final class SeedExecutor {
                 """.formatted(SEED_LABEL, SEED_LABEL, SEED_ID, DROP_BATCH)).consume();
     }
 
+    // relationships
+
     private void dropSeedNodeConstraintPhase(Session session) {
         log.info("Dropping {} constraint", SEED_LABEL);
         session.run("DROP CONSTRAINT __seed_node_id IF EXISTS").consume();
     }
 
-    // ------------------------------------------------------------- nodes
-
     /**
      * Iterates the plan's NodeCreate buckets and runs the batched CREATE for each.
      */
-    private void seedNodes(Session session, SeedPlan plan, Map<String, LabelInfo> labelsByName) {
+    private void seedNodes(Session session, SeedPlan plan, Map<String, NodeLabel> labelsByName) {
+        var plansByLabel = new HashMap<String, GenerationPlans>();
         for (var bucket : plan.nodeCreates()) {
             if (bucket.count() <= 0) {
                 continue;
             }
-            createNodes(session, bucket, labelsByName);
+            for (var labelName : bucket.labels()) {
+                plansByLabel.computeIfAbsent(labelName, k -> GenerationPlans.forLabel(
+                        labelsByName.get(k), plan.totalForLabel(k), constraints));
+            }
+            createNodes(session, bucket, labelsByName, plansByLabel);
         }
     }
 
     private void createNodes(Session session, SeedPlan.NodeCreate bucket,
-                             Map<String, LabelInfo> labelsByName) {
+                             Map<String, NodeLabel> labelsByName,
+                             Map<String, GenerationPlans> plansByLabel) {
         log.info("Seeding {} nodes labelled {} starting at __seedId={}",
                 bucket.count(), bucket.labels(), bucket.seedIdStart());
         var labelClause = SEED_LABEL + ":" + bucket.labels().stream()
@@ -212,9 +310,10 @@ final class SeedExecutor {
                 } IN CONCURRENT TRANSACTIONS OF %d ROWS
                 """.formatted(labelClause, NODE_INNER_BATCH);
 
+        var propertyPlan = NodePropertyPlan.forBucket(bucket.labels(), labelsByName);
         var batch = new ArrayList<Map<String, Object>>(NODE_BATCH);
         for (long i = 0; i < bucket.count(); i++) {
-            batch.add(Map.of("props", buildNodeProps(bucket, i, labelsByName)));
+            batch.add(Map.of("props", buildNodeProps(bucket, i, propertyPlan, plansByLabel)));
             if (batch.size() >= NODE_BATCH) {
                 session.run(stmt, Map.of("rows", batch)).consume();
                 batch.clear();
@@ -226,38 +325,35 @@ final class SeedExecutor {
     }
 
     /**
-     * Builds the property map for one node in a bucket. Iterates the bucket's labels in
-     * root-to-leaf order so properties on outer labels are set first; later labels skip any
-     * property name already filled (HIERARCHY children may legally share a property name with
-     * the base, in which case the base's value wins).
+     * Builds the property map for one node in a bucket from the bucket's shared
+     * {@link NodePropertyPlan}. The plan already resolved duplicate names root-to-leaf, so
+     * this loop only generates values. The bulk writer consumes the same entries.
+     *
+     * <p>The synthetic {@link #SEED_ID} is executor-owned: it is written before any schema
+     * property and a property with that name is skipped. The global dense ID backs tag
+     * ranges, relationship endpoint lookup and the {@code __Seed} uniqueness constraint, so
+     * a generated placeholder must never replace it.
      */
-    private Map<String, Object> buildNodeProps(SeedPlan.NodeCreate bucket, long position,
-                                               Map<String, LabelInfo> labelsByName) {
+    Map<String, Object> buildNodeProps(SeedPlan.NodeCreate bucket, long position,
+                                       NodePropertyPlan propertyPlan,
+                                       Map<String, GenerationPlans> plansByLabel) {
         var props = new LinkedHashMap<String, Object>();
         props.put(SEED_ID, bucket.seedIdStart() + position);
 
-        for (var labelName : bucket.labels()) {
-            var labelInfo = labelsByName.get(labelName);
-            if (labelInfo == null || labelInfo.getProperties() == null) {
+        for (var entry : propertyPlan.entries()) {
+            if (SEED_ID.equals(entry.name())) {
                 continue;
             }
-            var uniqueSet = uniqueness.uniquePropertiesOf(labelName);
-            var indexForLabel = bucket.indexForLabel(labelName, position);
-            for (var property : labelInfo.getProperties()) {
-                if (props.containsKey(property.name())) {
-                    continue;
-                }
-                var mustBeUnique = uniqueSet.contains(property.name());
-                var value = valueGenerator.generate(labelName, property, indexForLabel, mustBeUnique);
-                if (value != null) {
-                    props.put(property.name(), value);
-                }
+            var plans = plansByLabel.get(entry.owningLabel());
+            var indexForLabel = bucket.indexForLabel(entry.owningLabel(), position);
+            var value = valueGenerator.generate(entry.owningLabel(), entry.property(), indexForLabel,
+                    plans.modeOf(entry.name()));
+            if (value != null) {
+                props.put(entry.name(), value);
             }
         }
         return props;
     }
-
-    // -------------------------------------------------------------- tags
 
     private void applyTagsPhase(Session session, SeedPlan plan) {
         if (plan.tagApplies().isEmpty()) {
@@ -293,30 +389,18 @@ final class SeedExecutor {
         log.info("  Applied :{} to {} nodes", tagLabel, applied);
     }
 
-    // ---------------------------------------------------- relationships
-
-    /**
-     * One cell of the rel matrix: a chosen start-bucket × end-bucket slice with its own RNG,
-     * target count, and a pre-assigned relIndex offset. Cells assigned to the same stripe never
-     * share a start or end bucket, so parallel sessions for those cells are deadlock-free.
-     * The relIndexOffset ensures globally unique property-index values without a shared counter.
-     */
-    private record RelCell(List<long[]> startRanges, List<long[]> endRanges,
-                           long target, long relIndexOffset, SplittableRandom rng) {
-    }
-
     /**
      * Seeds relationships using the mix-and-batch matrix technique.
      *
      * <p>For each {@link SeedPlan.RelPlan} the start and end {@code __seedId} spaces are sliced
      * into {@value #MATRIX_N} equal buckets, forming an N×N cell matrix. Each cell (i, j) is
-     * assigned to stripe {@code (j - i + N) % N}; within any stripe no two cells share a start
+     * assigned to stripe {@code (j - i + N) % N}. Within any stripe no two cells share a start
      * or end bucket. Cells within a stripe run on parallel Java virtual threads, each with its
-     * own {@link Session}. Stripes run sequentially — the next stripe begins only after all cells
+     * own {@link Session}. Stripes run sequentially: the next stripe begins only after all cells
      * of the current stripe have committed. Rel plans run sequentially.
      */
     private void seedRelationships(SchemaDocument schema, SeedPlan plan) {
-        var relByDisplayName = getStringRelationshipTypeInfoMap(schema.getRelationshipTypes());
+        var relByDisplayName = relationshipTypesByName(schema.relationshipTypes().values());
         var sessionConfig = SessionConfig.builder().withDatabase(options.database()).build();
         var relIndexBase = 0L;
 
@@ -353,7 +437,7 @@ final class SeedExecutor {
      * Submits each cell in {@code stripe} as a virtual-thread task and blocks until all have
      * committed. The caller must not submit the next stripe until this method returns.
      */
-    private void runStripe(List<RelCell> stripe, SeedPlan.RelPlan relPlan, RelationshipTypeInfo info,
+    private void runStripe(List<RelCell> stripe, SeedPlan.RelPlan relPlan, RelationshipType info,
                            SessionConfig sessionConfig, ExecutorService pool) {
         var futures = stripe.stream()
                 .map(cell -> pool.submit(() -> runCell(cell, relPlan, info, sessionConfig)))
@@ -380,7 +464,7 @@ final class SeedExecutor {
      * A fresh session per batch resets that state, so each batch carries no causal requirement.
      * Deadlock-free because the matrix guarantees disjoint node sets per stripe.
      */
-    private void runCell(RelCell cell, SeedPlan.RelPlan relPlan, RelationshipTypeInfo info,
+    private void runCell(RelCell cell, SeedPlan.RelPlan relPlan, RelationshipType info,
                          SessionConfig sessionConfig) {
         var startSize = totalRangeSize(cell.startRanges());
         var endSize = totalRangeSize(cell.endRanges());
@@ -388,10 +472,7 @@ final class SeedExecutor {
             return;
         }
 
-        // ORDER BY id(a), id(b) reorders matched pairs by physical block address before writing.
-        // With Neo4j's block format, co-located node+rel data means sequential id() order maps
-        // directly to sequential block access on both endpoints — dramatically fewer page faults
-        // for dense rel types with large relationship stores.
+        // ORDER BY id(a), id(b) reorders matched pairs by physical block address before writing. With Neo4j's block format, co-located node+rel data means sequential id() order maps directly to sequential block access on both endpoints — dramatically fewer page faults for dense rel types with large relationship stores.
         var stmt = """
                 UNWIND $rows AS row
                 MATCH (a:%s {%s: row.start})
@@ -401,7 +482,7 @@ final class SeedExecutor {
                 SET r = row.props
                 """.formatted(SEED_LABEL, SEED_ID, SEED_LABEL, SEED_ID, relPlan.relType());
 
-        var uniqueSet = (info == null) ? Set.<String>of() : uniqueness.uniquePropertiesOf(info.getName());
+        var generationPlan = GenerationPlans.forRelationship(info, constraints);
         var relIndex = cell.relIndexOffset();
 
         var batch = new ArrayList<Map<String, Object>>(REL_BATCH);
@@ -409,7 +490,7 @@ final class SeedExecutor {
             var row = new LinkedHashMap<String, Object>();
             row.put("start", sampleSeedId(cell.startRanges(), startSize, cell.rng()));
             row.put("end", sampleSeedId(cell.endRanges(), endSize, cell.rng()));
-            row.put("props", buildRelProps(info, relIndex++, uniqueSet));
+            row.put("props", buildRelProps(info, relIndex++, generationPlan));
             batch.add(row);
             if (batch.size() >= REL_BATCH) {
                 flushRelBatch(stmt, batch, sessionConfig);
@@ -422,9 +503,8 @@ final class SeedExecutor {
     }
 
     /**
-     * Executes one UNWIND batch of relationship rows in a fresh session. A new session is used
-     * rather than reusing a cell-scoped one so that no causal bookmark from a prior batch is
-     * forwarded to the server — see {@link #runCell} for the full rationale.
+     * Executes one UNWIND batch of relationship rows in a fresh session. A new session prevents a causal
+     * bookmark from a previous batch from reaching the server. See {@link #runCell} for the reason.
      */
     private void flushRelBatch(String stmt, List<Map<String, Object>> batch, SessionConfig sessionConfig) {
         try (var session = driver.session(sessionConfig)) {
@@ -433,26 +513,22 @@ final class SeedExecutor {
     }
 
     /**
-     * Partitions start and end node ranges into a cell matrix and groups cells by diagonal
-     * stripe. Within any stripe, no two cells share a start or end bucket.
+     * Splits start and end node ranges into a cell matrix and groups cells by diagonal stripe. Cells in
+     * one stripe share no start or end bucket.
      *
-     * <p>For ordinary rel plans the matrix is the full N x N. For self-loops it folds to the
-     * upper triangular (cells (i, j) with i ≤ j) so mirror cells are never both scheduled —
-     * those would deadlock by locking buckets in opposite orders.
+     * Regular plans use the full N x N matrix. A self-loop plan uses the upper triangle only, because
+     * mirror cells would deadlock by locking buckets in opposite order.
      *
-     * <p>The total target is distributed round-robin across the live cells so every cell ends
-     * up with either {@code floor(target/cells)} or {@code ceil(target/cells)} rels and the sum
-     * is exactly {@code totalTarget}. There is no leftover.
+     * The target distributes round-robin across live cells. Each cell gets {@code floor(target/cells)} or
+     * {@code ceil(target/cells)} relationships, and the sum equals the target.
      */
-    private List<List<RelCell>> buildRelMatrix(List<long[]> startRanges, List<long[]> endRanges,
+    private List<List<RelCell>> buildRelMatrix(List<NodeIdRange> startRanges, List<NodeIdRange> endRanges,
                                                long totalTarget, boolean selfLoop, long relIndexBase) {
-        // Cap N to the smaller of the two endpoint pools so we never end up with empty
-        // partitions — a cell with an empty endpoint range would silently drop its share of
-        // rels (sampling from an empty range produces nothing).
+        // Cap N to the smaller of the two endpoint pools so we never end up with empty partitions — a cell with an empty endpoint range would silently drop its share of rels (sampling from an empty range produces nothing).
         var startSize = totalRangeSize(startRanges);
         var endSize = totalRangeSize(endRanges);
         var smallest = selfLoop ? startSize : Math.min(startSize, endSize);
-        var n = (int) Math.clamp(smallest, 1L, (long) MATRIX_N);
+        var n = (int) Math.clamp(smallest, 1L, MATRIX_N);
 
         var startPartitions = splitRanges(startRanges, n);
         var endPartitions = selfLoop ? startPartitions : splitRanges(endRanges, n);
@@ -466,8 +542,7 @@ final class SeedExecutor {
             stripes.add(new ArrayList<>());
         }
 
-        // cellOffset accumulates the relIndex starting position for each cell so parallel
-        // cell threads can generate globally unique property index values without a shared counter.
+        // cellOffset accumulates the relIndex starting position for each cell so parallel cell threads can generate globally unique property index values without a shared counter.
         var cellOffset = relIndexBase;
         var cellIndex = 0;
         for (int i = 0; i < n; i++) {
@@ -488,30 +563,17 @@ final class SeedExecutor {
         return stripes;
     }
 
-    private static String firstPlanType(SeedPlan.RelGroup group) {
-        return group.plans().getFirst().relType();
-    }
+    // constraints / schema indexes
 
-    private static void logRelGroup(SeedPlan.RelGroup group) {
-        if (group.parameterised() && group.plans().size() > 1) {
-            log.info("Seeding {} relationships across {} instances of {}_{{...}} ({} -> {})",
-                    String.format("%,d", group.totalCount()), group.plans().size(),
-                    group.logicalType(), group.startLabel(), group.endLabel());
-        } else {
-            log.info("Seeding {} relationships of type {} ({} -> {})",
-                    String.format("%,d", group.totalCount()), group.logicalType(),
-                    group.startLabel(), group.endLabel());
-        }
-    }
-
-    private Map<String, Object> buildRelProps(RelationshipTypeInfo info, long index, Set<String> uniqueSet) {
+    private Map<String, Object> buildRelProps(RelationshipType info, long index,
+                                             GenerationPlans generationPlan) {
         var props = new LinkedHashMap<String, Object>();
-        if (info == null || info.getProperties() == null) {
+        if (info == null) {
             return props;
         }
-        for (var property : info.getProperties()) {
-            var mustBeUnique = uniqueSet.contains(property.name());
-            var value = valueGenerator.generate(info.getName(), property, index, mustBeUnique);
+        for (var property : info.properties()) {
+            var mode = generationPlan.modeOf(property.name());
+            var value = valueGenerator.generate(info.name(), property, index, mode);
             if (value != null) {
                 props.put(property.name(), value);
             }
@@ -519,70 +581,8 @@ final class SeedExecutor {
         return props;
     }
 
-    /**
-     * Picks a {@code __seedId} uniformly at random across the union of {@code ranges} using
-     * the supplied {@code rng}. The caller must pass the pre-computed {@code totalSize} to
-     * avoid recomputing it per row.
-     */
-    private static long sampleSeedId(List<long[]> ranges, long totalSize, SplittableRandom rng) {
-        var offset = rng.nextLong(totalSize);
-        for (var range : ranges) {
-            var size = range[1] - range[0];
-            if (offset < size) {
-                return range[0] + offset;
-            }
-            offset -= size;
-        }
-        throw new IllegalStateException("Sampling offset escaped range list — inconsistent plan state");
-    }
-
-    /**
-     * Carves {@code ranges} into {@code n} equal-capacity sub-range lists. Ranges that straddle
-     * a partition boundary are cut at the boundary point. The last part absorbs any remainder so
-     * the total element count is preserved exactly.
-     *
-     * <p>Used by {@link #buildRelMatrix} to bucket the start and end {@code __seedId} spaces
-     * into the row and column partitions of the rel matrix. Sampling within a partition then
-     * yields seedIds guaranteed to belong to that bucket — no runtime {@code bucket(seedId)}
-     * computation is ever required.
-     */
-    private static List<List<long[]>> splitRanges(List<long[]> ranges, int n) {
-        var totalSize = 0L;
-        for (var r : ranges) {
-            totalSize += r[1] - r[0];
-        }
-        var baseSlot = totalSize / n;
-        var extras = totalSize - baseSlot * n;       // round-robin remainder, first `extras` slots get +1
-
-        var parts = new ArrayList<List<long[]>>(n);
-        var rangeIdx = 0;
-        var rangeOffset = 0L;
-
-        for (int part = 0; part < n; part++) {
-            var currentPart = new ArrayList<long[]>();
-            var remaining = baseSlot + (part < extras ? 1L : 0L);
-
-            while (remaining > 0 && rangeIdx < ranges.size()) {
-                var range = ranges.get(rangeIdx);
-                var available = (range[1] - range[0]) - rangeOffset;
-                var take = Math.min(available, remaining);
-                currentPart.add(new long[]{range[0] + rangeOffset, range[0] + rangeOffset + take});
-                remaining -= take;
-                rangeOffset += take;
-                if (rangeOffset >= range[1] - range[0]) {
-                    rangeIdx++;
-                    rangeOffset = 0;
-                }
-            }
-            parts.add(currentPart);
-        }
-        return parts;
-    }
-
-    // -------------------------------------- constraints / schema indexes
-
-    private void createConstraintsPhase(Session session, List<ConstraintInfo> constraints) {
-        if (constraints == null || constraints.isEmpty()) {
+    private void createConstraintsPhase(Session session, Constraints constraints) {
+        if (constraints.isEmpty()) {
             return;
         }
         log.info("Replaying {} constraint(s)", constraints.size());
@@ -605,7 +605,9 @@ final class SeedExecutor {
         }
     }
 
-    private void createSchemaIndexesPhase(Session session, List<IndexInfo> indexes) {
+    // helpers
+
+    private void createSchemaIndexesPhase(Session session, List<SchemaIndex> indexes) {
         if (options.skipNonKeyIndexes()) {
             return;
         }
@@ -626,26 +628,14 @@ final class SeedExecutor {
         }
     }
 
-    // ------------------------------------------------------------ helpers
-
     /**
-     * Sums the sizes of a list of half-open intervals {@code [low, high)}, returning the total
-     * number of {@code __seedId} values covered. Used to determine pool sizes for matrix
-     * partitioning and per-cell relationship count distribution.
+     * One cell of the rel matrix: a chosen start-bucket × end-bucket slice with its own RNG,
+     * target count, and a pre-assigned relIndex offset. Cells assigned to the same stripe never
+     * share a start or end bucket, so parallel sessions for those cells are deadlock-free.
+     * The relIndexOffset ensures globally unique property-index values without a shared counter.
      */
-    private static long totalRangeSize(List<long[]> ranges) {
-        if (ranges == null) {
-            return 0L;
-        }
-        return ranges.stream().mapToLong(r -> r[1] - r[0]).sum();
-    }
-
-    private static Map<String, LabelInfo> indexLabels(List<LabelInfo> labels) {
-        var map = new LinkedHashMap<String, LabelInfo>(labels.size() * 2);
-        for (var label : labels) {
-            map.put(label.getName(), label);
-        }
-        return map;
+    private record RelCell(List<NodeIdRange> startRanges, List<NodeIdRange> endRanges,
+                           long target, long relIndexOffset, SplittableRandom rng) {
     }
 
 }

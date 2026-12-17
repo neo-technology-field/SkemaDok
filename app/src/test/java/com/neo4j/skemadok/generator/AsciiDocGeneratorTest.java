@@ -1,6 +1,5 @@
 package com.neo4j.skemadok.generator;
 
-import com.neo4j.skemadok.model.GenerateOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -81,7 +80,7 @@ class AsciiDocGeneratorTest {
         var opts = new GenerateOptions(true);
         var preview = generator.preview(doc, opts);
 
-        // LabelInfo.dataSource = "Salesforce"
+        // Person.annotations.dataSource = "Salesforce"
         assertThat(preview.labelsBlock()).contains("Salesforce");
     }
 
@@ -115,7 +114,7 @@ class AsciiDocGeneratorTest {
             assertThat(text).doesNotContain("== Node Labels");
             assertThat(text).doesNotContain("== Relationship Types");
             assertThat(text).doesNotContain("== Views");
-            // Appendices are always included (may say "no X collected")
+            // Appendices are always included and can say "no X collected".
             assertThat(text).contains("[appendix]");
         } finally {
             Files.deleteIfExists(out);
@@ -141,6 +140,29 @@ class AsciiDocGeneratorTest {
         // Old smashed format must not appear
         assertThat(preview.relationsBlock()).doesNotContain("(:Contractor | :Person)");
         assertThat(preview.relationsBlock()).doesNotContain("(:Person | :Contractor)");
+    }
+
+    @Test
+    void d01MigratedFixtureRendersCountsAnnotationsQuarterAndViewLayout() throws IOException {
+        var doc = SchemaDocumentFixture.migrated();
+        var out = Files.createTempFile("test-migrated-", ".adoc");
+        try {
+            generator.generate(doc, out);
+            var text = Files.readString(out);
+
+            assertThat(text).contains("6 nodes");
+            assertThat(text).contains("2 nodes");
+            assertThat(text).contains("2 relationships");
+            assertThat(text).contains("Person record");
+            assertThat(text).contains("CRM");
+            assertThat(text).contains("`quarter`|Reporting quarter");
+            assertThat(text).contains("People overview");
+            assertThat(doc.views().getFirst().getLayout().getNodes().get("Employee"))
+                    .isEqualTo(new com.neo4j.skemadok.model.NodePosition(300.0, 400.0));
+            assertThat(text).contains("KNOWS_{quarter}");
+        } finally {
+            Files.deleteIfExists(out);
+        }
     }
 
     @Test

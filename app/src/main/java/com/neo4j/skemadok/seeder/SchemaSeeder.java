@@ -1,20 +1,20 @@
 package com.neo4j.skemadok.seeder;
 
+import com.neo4j.skemadok.generation.PlaceholderValueGenerator;
+import com.neo4j.skemadok.generation.PropertyValueGenerator;
+import com.neo4j.skemadok.generation.SeedOptions;
+import com.neo4j.skemadok.generation.SeedPlan;
 import com.neo4j.skemadok.model.SchemaDocument;
 import org.neo4j.driver.Driver;
 
 /**
  * Entry point for materialising a Neo4j database from a captured {@link SchemaDocument}.
  *
- * <p>The class is a thin orchestrator over three single-responsibility collaborators:
- * <ul>
- *   <li>{@link SeedPlanner} — validates the schema and computes the {@link SeedPlan}.</li>
- *   <li>{@link PlanReporter} — emits the upfront breakdown so the user can verify the plan.</li>
- *   <li>{@link SeedExecutor} — runs the plan against a live driver in the right phase order.</li>
- * </ul>
+ * The class is a thin orchestrator around three collaborators. {@link SeedPlanner} checks
+ * seedability and builds the {@link SeedPlan}. {@link PlanReporter} prints the plan. {@link SeedExecutor}
+ * runs the plan against a live driver.
  *
- * <p>Construction takes only what is needed to wire the seeder into its environment — the
- * property-value generator strategy. Everything else flows through the per-call API.
+ * The constructor takes only the value generator strategy. Everything else arrives per call.
  */
 public class SchemaSeeder {
 
@@ -30,7 +30,8 @@ public class SchemaSeeder {
 
     /**
      * Builds a {@link SeedPlan} without touching the database. Throws {@link IllegalStateException}
-     * when the schema's HIERARCHY chains or TAG annotations are inconsistent.
+     * when HIERARCHY chains or TAG annotations are inconsistent, or a uniqueness obligation
+     * refers to properties not owned by its constrained label.
      */
     public SeedPlan plan(SchemaDocument schema, SeedOptions options) {
         return new SeedPlanner(schema, options.scale()).plan();
@@ -38,7 +39,7 @@ public class SchemaSeeder {
 
     /**
      * Builds the plan and logs the upfront breakdown, then returns the plan. Useful when the
-     * caller needs to act on the plan further — e.g., to drive a Parquet export rather than
+     * caller needs to act on the plan further: e.g., to drive a Parquet export rather than
      * executing against a live database.
      */
     public SeedPlan planAndReport(SchemaDocument schema, SeedOptions options) {
@@ -49,7 +50,7 @@ public class SchemaSeeder {
 
     /**
      * Builds the plan and prints the breakdown without touching the database. Convenient for
-     * {@code --dry-run} from the CLI; uses no driver.
+     * {@code --dry-run} from the CLI. Uses no driver.
      */
     public void dryRun(SchemaDocument schema, SeedOptions options) {
         var plan = plan(schema, options);

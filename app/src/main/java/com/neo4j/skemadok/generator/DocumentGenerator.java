@@ -1,7 +1,5 @@
 package com.neo4j.skemadok.generator;
 
-import com.neo4j.skemadok.model.GenerateOptions;
-import com.neo4j.skemadok.model.PreviewResponse;
 import com.neo4j.skemadok.model.SchemaDocument;
 
 import java.io.IOException;
@@ -31,8 +29,8 @@ public interface DocumentGenerator {
 
     /**
      * Returns copyable section blocks for the given schema, with no images.
-     * Views are returned per-item; labels and relationships are each aggregated into one block.
-     * HTML format returns an empty response — it is download-only.
+     * Views are returned per-item. Labels and relationships are each aggregated into one block.
+     * HTML format returns an empty response: it is download-only.
      */
     PreviewResponse preview(SchemaDocument doc, GenerateOptions options);
 
@@ -41,10 +39,10 @@ public interface DocumentGenerator {
      *
      * <p>Single-file formats (DOCX, HTML) write one file and return its path.
      * Multi-file formats (AsciiDoc, Markdown with images) write a directory tree
-     * and return the directory root — the caller zips it.</p>
+     * and return the directory root: the caller zips it.</p>
      *
      * @param doc        enriched schema document
-     * @param viewImages base64-decoded PNG bytes keyed by view name; empty map means no images
+     * @param viewImages base64-decoded PNG bytes keyed by view name. Empty map means no images
      * @param outputDir  temporary directory to write into
      * @param options    rendering options (e.g. whether to include data source annotations)
      * @return path of the primary output file, or the output directory for multi-file formats

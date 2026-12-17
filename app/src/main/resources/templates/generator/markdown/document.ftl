@@ -1,33 +1,35 @@
-# ${doc.databaseName} — Schema Documentation
+# ${doc.database.name} — Schema Documentation
 
-**Database:** `${doc.databaseAddress}` / `${doc.databaseName}`
+**Database:** `${doc.database.address}` / `${doc.database.name}`
 
 **Captured:** ${capturedAt}
 
 ---
 
 <#if doc.views?has_content>
-## Views
+    ## Views
 
-<#list doc.views as view>
-<#assign imgPath = imagePaths[view.name]!'' />
-<#include "view.ftl">
-</#list>
+    <#list doc.views as view>
+        <#assign imgPath = imagePaths[view.name]!'' />
+        <#include "view.ftl">
+    </#list>
 </#if>
-<#if doc.nodeLabels?has_content>
-## Node Labels
+<#if doc.nodeLabels.values()?has_content>
+    ## Node Labels
 
-<#list doc.nodeLabels as label>
-<#assign viewNames = labelMembership[label.name]![] />
-<#include "label.ftl">
-</#list>
+    <#list doc.nodeLabels.values() as label>
+        <#assign viewNames = labelMembership[label.name]![] />
+        <#include "label.ftl">
+    </#list>
 </#if>
-<#if doc.relationshipTypes?has_content>
-## Relationship Types
+<#if doc.relationshipTypes.values()?has_content>
+    ## Relationship Types
 
-<#list doc.relationshipTypes as rel>
-<#assign viewNames = relMembership[rel.name]![] />
-<#include "rel.ftl">
-</#list>
+    <#list doc.relationshipTypes.values() as rel>
+        <#assign viewNames = relMembership[rel.name]![] />
+        <#assign displayName = relDisplayNames[rel.name]!rel.name />
+        <#assign parameterised = relParameterised[rel.name]!false />
+        <#include "rel.ftl">
+    </#list>
 </#if>
 <#include "constraints.ftl">

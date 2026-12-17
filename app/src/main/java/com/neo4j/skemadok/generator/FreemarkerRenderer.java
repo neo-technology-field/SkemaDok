@@ -1,6 +1,8 @@
 package com.neo4j.skemadok.generator;
 
+import freemarker.ext.beans.ZeroArgumentNonVoidMethodPolicy;
 import freemarker.template.Configuration;
+import freemarker.template.DefaultObjectWrapperBuilder;
 import freemarker.template.Template;
 import freemarker.template.TemplateExceptionHandler;
 import org.springframework.stereotype.Component;
@@ -9,11 +11,13 @@ import java.io.StringWriter;
 import java.util.Map;
 
 /**
- * Thin wrapper around a Freemarker {@link Configuration} configured for classpath templates.
+ * Thin wrapper around a Freemarker configuration for the classpath templates.
  *
  * <p>Templates live under {@code src/main/resources/templates/generator/} and are loaded
- * relative to that root. Uses the core Freemarker library only — no Spring MVC integration,
- * so no view resolver is registered.</p>
+ * relative to that root. The object wrapper is configured for Java records, so a template
+ * can read {@code label.statistics.nodeCount} as a property while the model keeps its
+ * immutable record shape. Only the core Freemarker library is used, so no Spring MVC view
+ * resolver is registered.
  */
 @Component
 public class FreemarkerRenderer {
@@ -21,6 +25,12 @@ public class FreemarkerRenderer {
     private final Configuration config;
 
     FreemarkerRenderer() {
+        var wrapperBuilder = new DefaultObjectWrapperBuilder(Configuration.VERSION_2_3_34);
+        wrapperBuilder.setRecordZeroArgumentNonVoidMethodPolicy(
+                ZeroArgumentNonVoidMethodPolicy
+                        .BOTH_METHOD_AND_PROPERTY_UNLESS_BEAN_PROPERTY_READ_METHOD);
+        var wrapper = wrapperBuilder.build();
+
         var cfg = new Configuration(Configuration.VERSION_2_3_34);
         cfg.setClassLoaderForTemplateLoading(getClass().getClassLoader(), "templates/generator");
         cfg.setDefaultEncoding("UTF-8");
@@ -28,12 +38,14 @@ public class FreemarkerRenderer {
         cfg.setLogTemplateExceptions(false);
         cfg.setWrapUncheckedExceptions(true);
         cfg.setFallbackOnNullLoopVariable(false);
+        cfg.setObjectWrapper(wrapper);
         this.config = cfg;
     }
 
     /**
      * Renders the named template with the provided model and returns the result as a string.
-     * Template path is relative to {@code templates/generator/}, e.g. {@code "asciidoc/label.ftl"}.
+     * The path is relative to {@code templates/generator/}, for example
+     * {@code "asciidoc/label.ftl"}.
      *
      * @throws IllegalStateException if Freemarker fails to load or process the template
      */

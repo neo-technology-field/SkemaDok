@@ -26,219 +26,10 @@ import java.util.Map;
 @Component
 public class DocxGenerator extends AbstractDocumentGenerator {
 
-    @Override
-    public String getFormat() {
-        return "docx";
-    }
-
-    @Override
-    public String getFileExtension() {
-        return "docx";
-    }
-
-    @Override
-    public String getContentType() {
-        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    }
-
-    // ---- Preview (HTML for clipboard) --------------------------------------
-
-    /**
-     * Overrides the default preview to return HTML snippets rather than format-native text,
-     * since DOCX clipboard paste targets (Word, Google Docs) accept HTML better than raw DOCX XML.
-     * Labels and relationship types are each aggregated into one copyable block.
-     */
-    @Override
-    public PreviewResponse preview(SchemaDocument doc, GenerateOptions options) {
-        var labelMembership = buildEntityViewMembership(doc, true);
-        var relMembership = buildEntityViewMembership(doc, false);
-
-        var views = doc.getViews().stream()
-                .map(v -> new SectionItem(v.getName(), renderViewBlock(v, null, options)))
-                .toList();
-
-        return getPreviewResponse(doc, options, labelMembership, relMembership, views);
-    }
-
-    // ---- Download (DOCX file) ----------------------------------------------
-
-    @Override
-    public Path generateForDownload(SchemaDocument doc, Map<String, byte[]> viewImages,
-                                    Path outputDir, GenerateOptions options) throws IOException {
-        var labelMembership = buildEntityViewMembership(doc, true);
-        var relMembership = buildEntityViewMembership(doc, false);
-
-        try (var document = new XWPFDocument()) {
-            initHeadingStyles(document);
-            addHeading(document, doc.getDatabaseName() + " — Schema Documentation", 1);
-            addParagraph(document, "Database: " + doc.getDatabaseAddress() + " / " + doc.getDatabaseName());
-            addParagraph(document, "Captured: " + formatInstant(doc.getCapturedAt()));
-
-            if (!doc.getViews().isEmpty()) {
-                addHeading(document, "Views", 2);
-                for (var view : doc.getViews()) {
-                    addHeading(document, view.getName(), 3);
-                    if (!view.getDescription().isBlank()) {
-                        addParagraph(document, view.getDescription());
-                    }
-                    byte[] img = viewImages.get(view.getName());
-                    if (img != null) {
-                        addImage(document, img, view.getName());
-                    }
-                }
-            }
-
-            if (!doc.getNodeLabels().isEmpty()) {
-                addHeading(document, "Node Labels", 2);
-                for (var label : doc.getNodeLabels()) {
-                    appendLabelDocx(document, label,
-                            labelMembership.getOrDefault(label.getName(), List.of()), options);
-                }
-            }
-
-            if (!doc.getRelationshipTypes().isEmpty()) {
-                addHeading(document, "Relationship Types", 2);
-                for (var rel : doc.getRelationshipTypes()) {
-                    appendRelDocx(document, rel,
-                            relMembership.getOrDefault(rel.getName(), List.of()), options);
-                }
-            }
-
-            appendConstraintsIndexesDocx(document, doc);
-
-            String fileName = sanitizeFileName(doc.getDatabaseName()) + "-schema.docx";
-            Path outputFile = outputDir.resolve(fileName);
-            try (var fos = new FileOutputStream(outputFile.toFile())) {
-                document.write(fos);
-            }
-            return outputFile;
-        }
-    }
-
-    // ---- DOCX block builders -----------------------------------------------
-
-    private void appendLabelDocx(XWPFDocument document, LabelInfo label,
-                                 List<String> viewNames, GenerateOptions options) {
-        addHeading(document, label.getName(), 3);
-        String meta = "Role: " + label.getRole() + " — " + label.getNodeCount() + " nodes";
-        if (!viewNames.isEmpty()) {
-            meta += "  |  Appears in: " + String.join(", ", viewNames);
-        }
-        addParagraph(document, meta);
-        addRelParagraph(document, options, label.getDataSource(), label.getDescription(), label.getProperties());
-    }
-
-    private void appendRelDocx(XWPFDocument document, RelationshipTypeInfo rel,
-                               List<String> viewNames, GenerateOptions options) {
-        addHeading(document, rel.getDisplayName(), 3);
-        String meta = rel.getCount() + " relationships";
-        if (!viewNames.isEmpty()) {
-            meta += "  |  Appears in: " + String.join(", ", viewNames);
-        }
-        addParagraph(document, meta);
-        for (var conn : rel.getConnections()) {
-            var start = ":" + String.join(" | :", conn.startLabels());
-            var end = ":" + String.join(" | :", conn.endLabels());
-            addParagraph(document, "(" + start + ")-[:" + rel.getName() + "]->(" + end + ") — " + conn.count());
-        }
-        if (rel.isParameterized()) {
-            addTypeParameterTable(document, rel);
-        }
-        addRelParagraph(document, options, rel.getDataSource(), rel.getDescription(), rel.getProperties());
-    }
-
-    private void addTypeParameterTable(XWPFDocument document, RelationshipTypeInfo rel) {
-        int shown = Math.min(rel.getInstances().size(), 5);
-        String examples = String.join(", ", rel.getInstances().subList(0, shown));
-        if (rel.getInstances().size() > 5) {
-            examples += " (+" + (rel.getInstances().size() - 5) + " more)";
-        }
-        addParagraph(document, "Parameterised type. Representative names: " + examples);
-        var headers = List.of("Slot", "Name", "Description", "Example values");
-        var rows = rel.getTypeParameters().stream()
-                .map(p -> List.of(
-                        String.valueOf(p.position() + 1),
-                        p.name(),
-                        p.description(),
-                        String.join(", ", p.exampleValues())))
-                .toList();
-        addTable(document, headers, rows);
-    }
-
-    private void addRelParagraph(XWPFDocument document,
-                                 GenerateOptions options,
-                                 String dataSource,
-                                 String description,
-                                 List<PropertyInfo> properties) {
-        if (options.includeDataSource() && dataSource != null && !dataSource.isBlank()) {
-            addParagraph(document, "Source: " + dataSource);
-        }
-        if (!description.isBlank()) {
-            addParagraph(document, description);
-        }
-        if (!properties.isEmpty()) {
-            addPropertyTable(document, properties, options);
-        }
-    }
-
-    private void appendConstraintsIndexesDocx(XWPFDocument document, SchemaDocument doc) {
-        addHeading(document, "Indexes", 2);
-        if (doc.getIndexes().isEmpty()) {
-            addParagraph(document, "No indexes collected.");
-        } else {
-            var headers = List.of("Name", "Type", "Entity", "Labels / Types", "Properties", "Read count", "Options");
-            var rows = doc.getIndexes().stream()
-                    .map(idx -> List.of(
-                            idx.name(), idx.type(), idx.entityType(),
-                            String.join(", ", idx.labelsOrTypes()),
-                            String.join(", ", idx.properties()),
-                            String.valueOf(idx.readCount()),
-                            idx.indexConfig() != null ? idx.indexConfig() : ""))
-                    .toList();
-            addTable(document, headers, rows);
-        }
-
-        addHeading(document, "Constraints", 2);
-        if (doc.getConstraints().isEmpty()) {
-            addParagraph(document, "No constraints collected.");
-        } else {
-            var headers = List.of("Name", "Type", "Entity", "Labels / Types", "Properties");
-            var rows = doc.getConstraints().stream()
-                    .map(c -> List.of(c.name(), c.type(), c.entityType(),
-                            String.join(", ", c.labelsOrTypes()),
-                            String.join(", ", c.properties())))
-                    .toList();
-            addTable(document, headers, rows);
-        }
-    }
-
-    private void addPropertyTable(XWPFDocument document, List<PropertyInfo> properties, GenerateOptions options) {
-        var headers = options.includeDataSource()
-                ? List.of("Property", "Type(s)", "Mandatory", "Description", "Data source")
-                : List.of("Property", "Type(s)", "Mandatory", "Description");
-        var rows = properties.stream()
-                .map(p -> {
-                    var row = new java.util.ArrayList<String>();
-                    row.add(p.name());
-                    row.add(String.join(", ", p.types()));
-                    row.add(p.nullable() ? "no" : "yes");
-                    row.add(p.description());
-                    if (options.includeDataSource()) {
-                        row.add(p.dataSource() != null ? p.dataSource() : "");
-                    }
-                    return (List<String>) row;
-                })
-                .toList();
-        addTable(document, headers, rows);
-    }
-
-    // ---- POI helpers -------------------------------------------------------
-
     private static final String W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
     /**
      * Complete minimal styles XML for the document. addStyle() / CTStyle.Factory.parse()
-     * double-wrap the element, so we parse the whole &lt;w:styles&gt; block and replace
+     * double-wrap the element, so we parse the whole &lt.w:styles&gt. Block and replace
      * the document's styles part in one call via setStyles().
      * basedOn + qFormat are required for LibreOffice and Google Docs to recognise headings.
      */
@@ -267,16 +58,220 @@ public class DocxGenerator extends AbstractDocumentGenerator {
     private static void initHeadingStyles(XWPFDocument document) {
         try {
             XWPFStyles styles = document.getStyles() != null ? document.getStyles() : document.createStyles();
-            // setLoadReplaceDocumentElement(null) mirrors what POI does in onDocumentRead():
-            // it strips the <w:styles> root so CTStyles holds only the children.
-            // commit() then re-adds the <w:styles> wrapper via setSaveSyntheticDocumentElement.
-            // Without this, parsing produces CTStyles whose content IS <w:styles>, and commit()
-            // wraps it again → <w:styles><w:styles>…</w:styles></w:styles>.
+            // setLoadReplaceDocumentElement(null) mirrors what POI does in onDocumentRead(): it strips the <w:styles> root so CTStyles holds only the children. commit() then re-adds the <w:styles> wrapper via setSaveSyntheticDocumentElement. Without this, parsing produces CTStyles whose content IS <w:styles>, and commit() wraps it again → <w:styles><w:styles>…</w:styles></w:styles>.
             XmlOptions parseOpts = new XmlOptions().setLoadReplaceDocumentElement(null);
             styles.setStyles(CTStyles.Factory.parse(STYLES_XML, parseOpts));
         } catch (XmlException e) {
             throw new IllegalStateException("Failed to init heading styles", e);
         }
+    }
+
+    // Preview (HTML for clipboard)
+
+    @Override
+    public String getFormat() {
+        return "docx";
+    }
+
+    // Download (DOCX file)
+
+    @Override
+    public String getFileExtension() {
+        return "docx";
+    }
+
+    // DOCX block builders
+
+    @Override
+    public String getContentType() {
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    }
+
+    /**
+     * Returns HTML snippets for the preview instead of format-native text. DOCX clipboard targets such as
+     * Word and Google Docs accept HTML more reliably than raw DOCX XML. The method aggregates labels and
+     * relationship types into one copyable block each.
+     */
+    @Override
+    public PreviewResponse preview(SchemaDocument doc, GenerateOptions options) {
+        var labelMembership = buildEntityViewMembership(doc, true);
+        var relMembership = buildEntityViewMembership(doc, false);
+
+        var views = doc.views().stream()
+                .map(v -> new SectionItem(v.getName(), renderViewBlock(v, null, options)))
+                .toList();
+
+        return getPreviewResponse(doc, options, labelMembership, relMembership, views);
+    }
+
+    @Override
+    public Path generateForDownload(SchemaDocument doc, Map<String, byte[]> viewImages,
+                                    Path outputDir, GenerateOptions options) throws IOException {
+        var labelMembership = buildEntityViewMembership(doc, true);
+        var relMembership = buildEntityViewMembership(doc, false);
+
+        try (var document = new XWPFDocument()) {
+            initHeadingStyles(document);
+            addHeading(document, doc.database().name() + " — Schema Documentation", 1);
+            addParagraph(document, "Database: " + doc.database().address() + " / " + doc.database().name());
+            addParagraph(document, "Captured: " + formatInstant(doc.capturedAt()));
+
+            if (!doc.views().isEmpty()) {
+                addHeading(document, "Views", 2);
+                for (var view : doc.views()) {
+                    addHeading(document, view.getName(), 3);
+                    if (!view.getDescription().isBlank()) {
+                        addParagraph(document, view.getDescription());
+                    }
+                    byte[] img = viewImages.get(view.getName());
+                    if (img != null) {
+                        addImage(document, img, view.getName());
+                    }
+                }
+            }
+
+            if (!doc.nodeLabels().values().isEmpty()) {
+                addHeading(document, "Node Labels", 2);
+                for (var label : doc.nodeLabels().values()) {
+                    appendLabelDocx(document, label,
+                            labelMembership.getOrDefault(label.name(), List.of()), options);
+                }
+            }
+
+            if (!doc.relationshipTypes().values().isEmpty()) {
+                addHeading(document, "Relationship Types", 2);
+                for (var rel : doc.relationshipTypes().values()) {
+                    appendRelDocx(document, rel,
+                            relMembership.getOrDefault(rel.name(), List.of()), options);
+                }
+            }
+
+            appendConstraintsIndexesDocx(document, doc);
+
+            String fileName = sanitizeFileName(doc.database().name()) + "-schema.docx";
+            Path outputFile = outputDir.resolve(fileName);
+            try (var fos = new FileOutputStream(outputFile.toFile())) {
+                document.write(fos);
+            }
+            return outputFile;
+        }
+    }
+
+    private void appendLabelDocx(XWPFDocument document, NodeLabel label,
+                                 List<String> viewNames, GenerateOptions options) {
+        addHeading(document, label.name(), 3);
+        String meta = "Role: " + label.classification().role() + " — " + label.statistics().nodeCount() + " nodes";
+        if (!viewNames.isEmpty()) {
+            meta += "  |  Appears in: " + String.join(", ", viewNames);
+        }
+        addParagraph(document, meta);
+        addRelParagraph(document, options, label.annotations().dataSource(), label.annotations().description(), label.properties().values());
+    }
+
+    private void appendRelDocx(XWPFDocument document, RelationshipType rel,
+                               List<String> viewNames, GenerateOptions options) {
+        addHeading(document, rel.displayName(), 3);
+        String meta = rel.statistics().count() + " relationships";
+        if (!viewNames.isEmpty()) {
+            meta += "  |  Appears in: " + String.join(", ", viewNames);
+        }
+        addParagraph(document, meta);
+        for (var conn : rel.statistics().connections()) {
+            var start = ":" + String.join(" | :", conn.startLabels());
+            var end = ":" + String.join(" | :", conn.endLabels());
+            addParagraph(document, "(" + start + ")-[:" + rel.name() + "]->(" + end + ") — " + conn.count());
+        }
+        if (rel.parameterised()) {
+            addTypeParameterTable(document, rel);
+        }
+        addRelParagraph(document, options, rel.annotations().dataSource(), rel.annotations().description(), rel.properties().values());
+    }
+
+    private void addTypeParameterTable(XWPFDocument document, RelationshipType rel) {
+        int shown = Math.min(rel.pattern().instances().size(), 5);
+        String examples = String.join(", ", rel.pattern().instances().subList(0, shown));
+        if (rel.pattern().instances().size() > 5) {
+            examples += " (+" + (rel.pattern().instances().size() - 5) + " more)";
+        }
+        addParagraph(document, "Parameterised type. Representative names: " + examples);
+        var headers = List.of("Slot", "Name", "Description", "Example values");
+        var rows = rel.pattern().parameters().stream()
+                .map(p -> List.of(
+                        String.valueOf(p.position() + 1),
+                        p.annotations().name(),
+                        p.annotations().description(),
+                        String.join(", ", p.exampleValues())))
+                .toList();
+        addTable(document, headers, rows);
+    }
+
+    // POI helpers
+
+    private void addRelParagraph(XWPFDocument document,
+                                 GenerateOptions options,
+                                 String dataSource,
+                                 String description,
+                                 List<Property> properties) {
+        if (options.includeDataSource() && dataSource != null && !dataSource.isBlank()) {
+            addParagraph(document, "Source: " + dataSource);
+        }
+        if (!description.isBlank()) {
+            addParagraph(document, description);
+        }
+        if (!properties.isEmpty()) {
+            addPropertyTable(document, properties, options);
+        }
+    }
+
+    private void appendConstraintsIndexesDocx(XWPFDocument document, SchemaDocument doc) {
+        addHeading(document, "Indexes", 2);
+        if (doc.indexes().isEmpty()) {
+            addParagraph(document, "No indexes collected.");
+        } else {
+            var headers = List.of("Name", "Type", "Entity", "Labels / Types", "Properties", "Read count", "Options");
+            var rows = doc.indexes().stream()
+                    .map(idx -> List.of(
+                            idx.name(), idx.type(), idx.target().kind().name(),
+                            String.join(", ", idx.target().names()),
+                            String.join(", ", idx.properties()),
+                            String.valueOf(idx.readCount()),
+                            idx.indexConfig() != null ? idx.indexConfig() : ""))
+                    .toList();
+            addTable(document, headers, rows);
+        }
+
+        addHeading(document, "Constraints", 2);
+        if (doc.constraints().values().isEmpty()) {
+            addParagraph(document, "No constraints collected.");
+        } else {
+            var headers = List.of("Name", "Type", "Entity", "Labels / Types", "Properties");
+            var rows = doc.constraints().values().stream()
+                    .map(c -> List.of(c.name(), c.type(), c.target().kind().name(),
+                            String.join(", ", c.target().names()),
+                            String.join(", ", c.properties())))
+                    .toList();
+            addTable(document, headers, rows);
+        }
+    }
+
+    private void addPropertyTable(XWPFDocument document, List<Property> properties, GenerateOptions options) {
+        var headers = options.includeDataSource()
+                ? List.of("Property", "Type(s)", "Mandatory", "Description", "Data source")
+                : List.of("Property", "Type(s)", "Mandatory", "Description");
+        var rows = properties.stream()
+                .map(p -> {
+                    var row = new java.util.ArrayList<String>();
+                    row.add(p.name());
+                    row.add(String.join(", ", p.statistics().types()));
+                    row.add(p.statistics().nullable() ? "no" : "yes");
+                    row.add(p.annotations().description());
+                    if (options.includeDataSource()) {
+                        row.add(p.annotations().dataSource() != null ? p.annotations().dataSource() : "");
+                    }
+                    return (List<String>) row;
+                })
+                .toList();
+        addTable(document, headers, rows);
     }
 
     private void addHeading(XWPFDocument document, String text, int level) {
@@ -331,7 +326,7 @@ public class DocxGenerator extends AbstractDocumentGenerator {
         run.setFontSize(10);
     }
 
-    // ---- HTML preview block builders (clipboard targets) -------------------
+    // HTML preview block builders (clipboard targets)
 
     @Override
     protected String renderViewBlock(ViewDefinition view, String imagePath, GenerateOptions options) {
@@ -344,72 +339,72 @@ public class DocxGenerator extends AbstractDocumentGenerator {
     }
 
     @Override
-    protected String renderLabelBlock(LabelInfo label, List<String> viewNames, GenerateOptions options) {
+    protected String renderLabelBlock(NodeLabel label, List<String> viewNames, GenerateOptions options) {
         var sb = new StringBuilder();
-        sb.append("<h3>").append(htmlEsc(label.getName())).append("</h3>\n");
-        sb.append("<p>Role: <strong>").append(htmlEsc(label.getRole().toString())).append("</strong> — ")
-                .append(label.getNodeCount()).append(" nodes");
+        sb.append("<h3>").append(htmlEsc(label.name())).append("</h3>\n");
+        sb.append("<p>Role: <strong>").append(htmlEsc(label.classification().role().toString())).append("</strong> — ")
+                .append(label.statistics().nodeCount()).append(" nodes");
         if (!viewNames.isEmpty()) {
             sb.append(" | <em>Appears in: ").append(htmlEsc(String.join(", ", viewNames))).append("</em>");
         }
         sb.append("</p>\n");
-        if (options.includeDataSource() && label.getDataSource() != null && !label.getDataSource().isBlank()) {
-            sb.append("<p><em>Source: ").append(htmlEsc(label.getDataSource())).append("</em></p>\n");
+        if (options.includeDataSource() && label.annotations().dataSource() != null && !label.annotations().dataSource().isBlank()) {
+            sb.append("<p><em>Source: ").append(htmlEsc(label.annotations().dataSource())).append("</em></p>\n");
         }
-        if (!label.getDescription().isBlank()) {
-            sb.append("<p>").append(htmlEsc(label.getDescription())).append("</p>\n");
+        if (!label.annotations().description().isBlank()) {
+            sb.append("<p>").append(htmlEsc(label.annotations().description())).append("</p>\n");
         }
-        if (!label.getProperties().isEmpty()) {
-            sb.append(propertyTableHtml(label.getProperties(), options));
+        if (!label.properties().values().isEmpty()) {
+            sb.append(propertyTableHtml(label.properties().values(), options));
         }
         return sb.toString();
     }
 
     @Override
-    protected String renderRelBlock(RelationshipTypeInfo rel, List<String> viewNames, GenerateOptions options) {
+    protected String renderRelBlock(RelationshipType rel, List<String> viewNames, GenerateOptions options) {
         var sb = new StringBuilder();
-        sb.append("<h3>").append(htmlEsc(rel.getDisplayName())).append("</h3>\n");
-        sb.append("<p>").append(rel.getCount()).append(" relationships");
+        sb.append("<h3>").append(htmlEsc(rel.displayName())).append("</h3>\n");
+        sb.append("<p>").append(rel.statistics().count()).append(" relationships");
         if (!viewNames.isEmpty()) {
             sb.append(" | <em>Appears in: ").append(htmlEsc(String.join(", ", viewNames))).append("</em>");
         }
         sb.append("</p>\n");
-        if (!rel.getConnections().isEmpty()) {
+        if (!rel.statistics().connections().isEmpty()) {
             sb.append("<ul>\n");
-            for (var conn : rel.getConnections()) {
+            for (var conn : rel.statistics().connections()) {
                 var start = ":" + String.join(" | :", conn.startLabels());
                 var end = ":" + String.join(" | :", conn.endLabels());
                 sb.append("<li><code>(").append(htmlEsc(start)).append(")-[:")
-                        .append(htmlEsc(rel.getName())).append("]->(").append(htmlEsc(end)).append(")</code>")
+                        .append(htmlEsc(rel.name())).append("]->(").append(htmlEsc(end)).append(")</code>")
                         .append(" — ").append(conn.count()).append("</li>\n");
             }
             sb.append("</ul>\n");
         }
-        if (options.includeDataSource() && rel.getDataSource() != null && !rel.getDataSource().isBlank()) {
-            sb.append("<p><em>Source: ").append(htmlEsc(rel.getDataSource())).append("</em></p>\n");
+        if (options.includeDataSource() && rel.annotations().dataSource() != null && !rel.annotations().dataSource().isBlank()) {
+            sb.append("<p><em>Source: ").append(htmlEsc(rel.annotations().dataSource())).append("</em></p>\n");
         }
-        if (!rel.getDescription().isBlank()) {
-            sb.append("<p>").append(htmlEsc(rel.getDescription())).append("</p>\n");
+        if (!rel.annotations().description().isBlank()) {
+            sb.append("<p>").append(htmlEsc(rel.annotations().description())).append("</p>\n");
         }
-        if (rel.isParameterized()) {
-            int shown = Math.min(rel.getInstances().size(), 5);
-            String examples = String.join(", ", rel.getInstances().subList(0, shown));
-            if (rel.getInstances().size() > 5) {
-                examples += " (+" + (rel.getInstances().size() - 5) + " more)";
+        if (rel.parameterised()) {
+            int shown = Math.min(rel.pattern().instances().size(), 5);
+            String examples = String.join(", ", rel.pattern().instances().subList(0, shown));
+            if (rel.pattern().instances().size() > 5) {
+                examples += " (+" + (rel.pattern().instances().size() - 5) + " more)";
             }
             sb.append("<p><em>Parameterised type. Representative names: <code>")
                     .append(htmlEsc(examples)).append("</code></em></p>\n");
             sb.append("<table><thead><tr><th>Slot</th><th>Name</th><th>Description</th><th>Example values</th></tr></thead><tbody>\n");
-            for (var p : rel.getTypeParameters()) {
+            for (var p : rel.pattern().parameters()) {
                 sb.append("<tr><td>").append(p.position() + 1).append("</td>")
-                        .append("<td><code>").append(htmlEsc(p.name())).append("</code></td>")
-                        .append("<td>").append(htmlEsc(p.description())).append("</td>")
+                        .append("<td><code>").append(htmlEsc(p.annotations().name())).append("</code></td>")
+                        .append("<td>").append(htmlEsc(p.annotations().description())).append("</td>")
                         .append("<td><code>").append(p.exampleValues().stream().map(v -> htmlEsc(v)).collect(java.util.stream.Collectors.joining("</code>, <code>"))).append("</code></td></tr>\n");
             }
             sb.append("</tbody></table>\n");
         }
-        if (!rel.getProperties().isEmpty()) {
-            sb.append(propertyTableHtml(rel.getProperties(), options));
+        if (!rel.properties().values().isEmpty()) {
+            sb.append(propertyTableHtml(rel.properties().values(), options));
         }
         return sb.toString();
     }
@@ -418,29 +413,29 @@ public class DocxGenerator extends AbstractDocumentGenerator {
     protected String renderConstraintsBlock(SchemaDocument doc, GenerateOptions options) {
         var sb = new StringBuilder();
         sb.append("<h2>Indexes</h2>\n");
-        if (doc.getIndexes().isEmpty()) {
+        if (doc.indexes().isEmpty()) {
             sb.append("<p>No indexes collected.</p>\n");
         } else {
             sb.append("<table><thead><tr><th>Name</th><th>Type</th><th>Entity</th><th>Labels / Types</th><th>Properties</th></tr></thead><tbody>\n");
-            for (var idx : doc.getIndexes()) {
+            for (var idx : doc.indexes()) {
                 sb.append("<tr><td><code>").append(htmlEsc(idx.name())).append("</code></td>")
                         .append("<td>").append(htmlEsc(idx.type())).append("</td>")
-                        .append("<td>").append(htmlEsc(idx.entityType())).append("</td>")
-                        .append("<td>").append(htmlEsc(String.join(", ", idx.labelsOrTypes()))).append("</td>")
+                        .append("<td>").append(htmlEsc(idx.target().kind().name())).append("</td>")
+                        .append("<td>").append(htmlEsc(String.join(", ", idx.target().names()))).append("</td>")
                         .append("<td>").append(htmlEsc(String.join(", ", idx.properties()))).append("</td></tr>\n");
             }
             sb.append("</tbody></table>\n");
         }
         sb.append("<h2>Constraints</h2>\n");
-        if (doc.getConstraints().isEmpty()) {
+        if (doc.constraints().values().isEmpty()) {
             sb.append("<p>No constraints collected.</p>\n");
         } else {
             sb.append("<table><thead><tr><th>Name</th><th>Type</th><th>Entity</th><th>Labels / Types</th><th>Properties</th></tr></thead><tbody>\n");
-            for (var c : doc.getConstraints()) {
+            for (var c : doc.constraints().values()) {
                 sb.append("<tr><td><code>").append(htmlEsc(c.name())).append("</code></td>")
                         .append("<td>").append(htmlEsc(c.type())).append("</td>")
-                        .append("<td>").append(htmlEsc(c.entityType())).append("</td>")
-                        .append("<td>").append(htmlEsc(String.join(", ", c.labelsOrTypes()))).append("</td>")
+                        .append("<td>").append(htmlEsc(c.target().kind().name())).append("</td>")
+                        .append("<td>").append(htmlEsc(String.join(", ", c.target().names()))).append("</td>")
                         .append("<td>").append(htmlEsc(String.join(", ", c.properties()))).append("</td></tr>\n");
             }
             sb.append("</tbody></table>\n");
@@ -448,7 +443,7 @@ public class DocxGenerator extends AbstractDocumentGenerator {
         return sb.toString();
     }
 
-    private String propertyTableHtml(List<PropertyInfo> properties, GenerateOptions options) {
+    private String propertyTableHtml(List<Property> properties, GenerateOptions options) {
         var sb = new StringBuilder();
         sb.append("<table><thead><tr><th>Property</th><th>Type(s)</th><th>Mandatory</th><th>Description</th>");
         if (options.includeDataSource()) {
@@ -457,11 +452,11 @@ public class DocxGenerator extends AbstractDocumentGenerator {
         sb.append("</tr></thead><tbody>\n");
         for (var p : properties) {
             sb.append("<tr><td><code>").append(htmlEsc(p.name())).append("</code></td>")
-                    .append("<td>").append(htmlEsc(String.join(", ", p.types()))).append("</td>")
-                    .append("<td>").append(p.nullable() ? "no" : "yes").append("</td>")
-                    .append("<td>").append(htmlEsc(p.description())).append("</td>");
+                    .append("<td>").append(htmlEsc(String.join(", ", p.statistics().types()))).append("</td>")
+                    .append("<td>").append(p.statistics().nullable() ? "no" : "yes").append("</td>")
+                    .append("<td>").append(htmlEsc(p.annotations().description())).append("</td>");
             if (options.includeDataSource()) {
-                sb.append("<td>").append(htmlEsc(p.dataSource() != null ? p.dataSource() : "")).append("</td>");
+                sb.append("<td>").append(htmlEsc(p.annotations().dataSource() != null ? p.annotations().dataSource() : "")).append("</td>");
             }
             sb.append("</tr>\n");
         }

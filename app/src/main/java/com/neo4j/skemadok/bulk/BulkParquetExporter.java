@@ -2,8 +2,8 @@ package com.neo4j.skemadok.bulk;
 
 import com.neo4j.skemadok.generator.FreemarkerRenderer;
 import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.seeder.SeedOptions;
-import com.neo4j.skemadok.seeder.SeedPlan;
+import com.neo4j.skemadok.generation.SeedOptions;
+import com.neo4j.skemadok.generation.SeedPlan;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

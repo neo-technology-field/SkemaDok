@@ -1,9 +1,9 @@
 package com.neo4j.skemadok.service;
 
 import com.neo4j.skemadok.generator.DocumentGenerator;
-import com.neo4j.skemadok.model.GenerateOptions;
-import com.neo4j.skemadok.model.GenerationResult;
-import com.neo4j.skemadok.model.PreviewResponse;
+import com.neo4j.skemadok.generator.GenerateOptions;
+import com.neo4j.skemadok.generator.GenerationResult;
+import com.neo4j.skemadok.generator.PreviewResponse;
 import com.neo4j.skemadok.model.SchemaDocument;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,7 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Orchestrates documentation generation — generator lookup, image decoding, temp-directory
+ * Orchestrates documentation generation: generator lookup, image decoding, temp-directory
  * lifecycle, and ZIP assembly.
  */
 @Service
@@ -43,13 +43,13 @@ public class GenerateService {
     }
 
     /**
-     * Generates the full download artefact and returns its content with metadata.
-     * Multi-file formats are zipped transparently.
+     * Generates the download artefact and returns its content and metadata. Multi-file formats are
+     * zipped.
      *
-     * @param doc               schema document to render
-     * @param format            format identifier (case-insensitive)
-     * @param includeDataSource whether to include data-source annotations in output
-     * @param rawImages         data-URL-encoded PNGs keyed by view name; null or empty means no images
+     * @param doc schema document to render
+     * @param format format identifier, case-insensitive
+     * @param includeDataSource whether to include data source annotations
+     * @param rawImages PNG data URLs keyed by view name. Null or empty means no images
      */
     public GenerationResult generateDownload(SchemaDocument doc, String format,
                                              boolean includeDataSource,
@@ -68,7 +68,7 @@ public class GenerateService {
 
             if (Files.isDirectory(result)) {
                 content = zipDirectory(result);
-                filename = doc.getDatabaseName() + "-schema.zip";
+                filename = doc.database().name() + "-schema.zip";
                 contentType = "application/zip";
             } else {
                 content = Files.readAllBytes(result);
@@ -82,7 +82,7 @@ public class GenerateService {
         }
     }
 
-    // ---- Private helpers ---------------------------------------------------
+    // Private helpers
 
     private DocumentGenerator findGenerator(String format) {
         return generators.stream()

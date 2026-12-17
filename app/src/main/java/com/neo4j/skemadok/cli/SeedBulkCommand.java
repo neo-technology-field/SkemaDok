@@ -1,10 +1,10 @@
 package com.neo4j.skemadok.cli;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neo4j.skemadok.bulk.BulkParquetExporter;
 import com.neo4j.skemadok.model.SchemaDocument;
+import com.neo4j.skemadok.schemafile.SchemaFiles;
+import com.neo4j.skemadok.generation.SeedOptions;
 import com.neo4j.skemadok.seeder.SchemaSeeder;
-import com.neo4j.skemadok.seeder.SeedOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine.Command;
@@ -15,15 +15,13 @@ import java.nio.file.Path;
 import java.util.concurrent.Callable;
 
 /**
- * Exports Parquet files from a captured schema.json that can be loaded via
- * {@code neo4j-admin database import full}. Useful for seeding large databases without the
- * round-trip overhead of the Bolt protocol.
+ * Exports Parquet files from a captured schema.json for {@code neo4j-admin database import full}.
+ * This avoids the round-trip cost of Bolt seeding for large databases.
  *
- * <p>At the end of a successful run, exact import commands are printed to stdout — one variant
- * for bare-metal neo4j-admin and one for a Docker-based setup — so the user can copy-paste
- * without consulting the documentation.
+ * At the end of a successful run, the command prints two import commands to stdout: one for a
+ * standalone neo4j-admin install and one for Docker. The user can copy them directly.
  *
- * <p>No live database connection is required; the command operates entirely on local files.
+ * The command needs no live database connection. It works on local files only.
  */
 @Command(
         name = "seed-bulk",
@@ -33,46 +31,39 @@ import java.util.concurrent.Callable;
 public class SeedBulkCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(SeedBulkCommand.class);
-
+    private final SchemaSeeder seeder;
+    private final BulkParquetExporter exporter;
+    private final SchemaFiles files;
     @Parameters(index = "0", description = "Path to the schema.json file to replay")
     private Path schemaFile;
-
     @Option(names = {"--output-dir", "-o"}, defaultValue = "./neo4j-import",
             description = "Directory to write Parquet files into. Created if absent. (default: ${DEFAULT-VALUE})")
     private Path outputDir;
-
     @Option(names = {"-s", "--scale"}, defaultValue = "1.0",
             description = "Multiplier applied to every node and relationship count. "
                     + "Use 0.001 for a small dev slice, 10 to stress-test. (default: ${DEFAULT-VALUE})")
     private double scale;
-
     @Option(names = "--seed", defaultValue = "42",
             description = "Random seed for relationship endpoint sampling. (default: ${DEFAULT-VALUE})")
     private long randomSeed;
-
     @Option(names = "--dry-run",
             description = "Print the computed plan without writing any files.")
     private boolean dryRun;
-
     @Option(names = {"-d", "--database"}, defaultValue = "neo4j",
             description = "Database name used in the generated import scripts. (default: ${DEFAULT-VALUE})")
     private String database;
 
-    private final SchemaSeeder seeder;
-    private final BulkParquetExporter exporter;
-    private final ObjectMapper objectMapper;
-
-    public SeedBulkCommand(SchemaSeeder seeder, BulkParquetExporter exporter, ObjectMapper objectMapper) {
+    public SeedBulkCommand(SchemaSeeder seeder, BulkParquetExporter exporter, SchemaFiles files) {
         this.seeder = seeder;
         this.exporter = exporter;
-        this.objectMapper = objectMapper;
+        this.files = files;
     }
 
     @Override
     public Integer call() {
         log.info("Reading schema from {}", schemaFile.toAbsolutePath());
         try {
-            var doc = objectMapper.readValue(schemaFile.toFile(), SchemaDocument.class);
+            var doc = files.read(schemaFile);
             var options = SeedOptions.defaults()
                     .withDatabase(database)
                     .withScale(scale)

@@ -32,9 +32,7 @@ public class SkemaDokApplication {
     @Bean
     CommandLineRunner commandLineRunner(ApplicationContext ctx, SkemaDokCommand rootCommand) {
         return args -> {
-            // Spring bean factory — delegates to ApplicationContext for @Component commands,
-            // falls back to picocli default factory for internal picocli types.
-            // Must be an anonymous class because IFactory.create() is a generic method.
+            // Spring bean factory — delegates to ApplicationContext for @Component commands, falls back to picocli default factory for internal picocli types. Must be an anonymous class because IFactory.create() is a generic method.
             CommandLine.IFactory factory = new CommandLine.IFactory() {
                 @Override
                 public <K> K create(Class<K> clazz) throws Exception {

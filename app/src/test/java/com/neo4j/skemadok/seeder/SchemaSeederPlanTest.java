@@ -1,20 +1,35 @@
 package com.neo4j.skemadok.seeder;
 
-import com.neo4j.skemadok.model.Connection;
-import com.neo4j.skemadok.model.ConstraintInfo;
-import com.neo4j.skemadok.model.IndexInfo;
-import com.neo4j.skemadok.model.LabelInfo;
-import com.neo4j.skemadok.model.LabelRole;
-import com.neo4j.skemadok.model.RelationshipTypeInfo;
+import com.neo4j.skemadok.generation.ConstraintDdl;
+import com.neo4j.skemadok.generation.IndexDdl;
+import com.neo4j.skemadok.generation.Scaling;
+import com.neo4j.skemadok.generation.SeedOptions;
+import com.neo4j.skemadok.generation.SeedPlan;
+import com.neo4j.skemadok.model.Constraints;
+import com.neo4j.skemadok.model.EntityKind;
+import com.neo4j.skemadok.model.NodeLabel;
+import com.neo4j.skemadok.model.RelationshipType;
+import com.neo4j.skemadok.model.RelationshipTypes;
 import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.model.TypeParameter;
+import com.neo4j.skemadok.testing.CurrentModelFixtures;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.connection;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.constraints;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.documentWith;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.entity;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.hierarchy;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.index;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.labels;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.nodeConstraint;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.parameterised;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.property;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.relationship;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.tag;
+import static com.neo4j.skemadok.testing.CurrentModelFixtures.types;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -24,417 +39,14 @@ class SchemaSeederPlanTest {
 
     private final SchemaSeeder seeder = new SchemaSeeder();
 
-    // ---------- scale math (ENTITY-only schemas) ----------
-
-    @Test
-    void linearDownScaleAppliedToBothNodesAndRelationships() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 1_000));
-        doc.getNodeLabels().add(entity("Company", 100));
-        doc.getRelationshipTypes().add(rel("WORKS_AT", 500,
-                new Connection(List.of("Person"), List.of("Company"), 500)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.1d));
-
-        assertEquals(100L, plan.totalForLabel("Person"));
-        assertEquals(10L,  plan.totalForLabel("Company"));
-        assertEquals(50L,  relTarget(plan, "WORKS_AT"));
+    private static SchemaDocument newDoc(NodeLabel... labels) {
+        return documentWith(labels(labels), RelationshipTypes.empty(), Constraints.empty(),
+                List.of(), List.of());
     }
 
-    @Test
-    void atLeastOneNodeRetainedWhenScaleRoundsToZero() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Rare", 3));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.01d));
-
-        assertEquals(1L, plan.totalForLabel("Rare"));
-    }
-
-    @Test
-    void connectionTargetCappedAtEndpointProduct() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("A", 200));
-        doc.getNodeLabels().add(entity("B", 200));
-        doc.getRelationshipTypes().add(rel("R", 1_000,
-                new Connection(List.of("A"), List.of("B"), 1_000)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.01d));
-
-        assertEquals(2L, plan.totalForLabel("A"));
-        assertEquals(2L, plan.totalForLabel("B"));
-        assertEquals(4L, relTarget(plan, "R"));
-    }
-
-    @Test
-    void upscaleProducesProportionallyMoreNodesAndRels() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        doc.getRelationshipTypes().add(rel("KNOWS", 250,
-                new Connection(List.of("Person"), List.of("Person"), 250)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(10d));
-
-        assertEquals(1_000L, plan.totalForLabel("Person"));
-        assertEquals(2_500L, relTarget(plan, "KNOWS"));
-    }
-
-    @Test
-    void parameterisedRelTypesUnrollOneRelPlanPerInstance() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        doc.getNodeLabels().add(entity("Department", 50));
-        var instances = List.of("PROMOTED_2024_Q1", "PROMOTED_2024_Q2", "PROMOTED_2024_Q3", "PROMOTED_2024_Q4");
-        doc.getRelationshipTypes().add(parameterisedRel("PROMOTED", 400,
-                new Connection(List.of("Person"), List.of("Department"), 400), instances));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        for (var instance : instances) {
-            assertEquals(100L, relTarget(plan, instance), "instance=" + instance);
-        }
-        assertNull(planRelByType(plan, "PROMOTED"), "the group entry itself should not produce a RelPlan");
-    }
-
-    @Test
-    void connectionToUnknownLabelIsSkipped() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        doc.getRelationshipTypes().add(rel("HAUNTS", 10,
-                new Connection(List.of("Ghost"), List.of("Person"), 10)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertTrue(plan.rels().isEmpty());
-    }
-
-    @Test
-    void multiLabelConnectionFlattensToFirstLabelEachSide() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        doc.getNodeLabels().add(entity("Holder", 100));
-        doc.getNodeLabels().add(entity("Asset", 50));
-        doc.getNodeLabels().add(entity("Resource", 50));
-        doc.getRelationshipTypes().add(rel("OWNS", 30,
-                new Connection(List.of("Person", "Holder"), List.of("Asset", "Resource"), 30)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        var planEntry = planRelByType(plan, "OWNS");
-        assertEquals("Holder", planEntry.startLabel());
-        assertEquals("Asset",  planEntry.endLabel());
-    }
-
-    // ---------- HIERARCHY ----------
-
-    @Test
-    void hierarchyChildCarvesNodesOutOfParentTotal() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        doc.getNodeLabels().add(hierarchy("Employee", "Person", 40));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertEquals(100L, plan.totalForLabel("Person"), "every node carries Person");
-        assertEquals(40L,  plan.totalForLabel("Employee"), "subset of Persons carry Employee too");
-
-        // Two buckets: 40 Person+Employee, 60 plain Person.
-        var withSub = bucketForLabels(plan, List.of("Person", "Employee"));
-        assertNotNull(withSub);
-        assertEquals(40L, withSub.count());
-
-        var plain = bucketForLabels(plan, List.of("Person"));
-        assertNotNull(plain);
-        assertEquals(60L, plain.count());
-    }
-
-    @Test
-    void multipleHierarchyChildrenOfSameParent() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 1_000));
-        doc.getNodeLabels().add(hierarchy("Employee", "Person", 400));
-        doc.getNodeLabels().add(hierarchy("Customer", "Person", 200));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertEquals(1_000L, plan.totalForLabel("Person"));
-        assertEquals(400L,   plan.totalForLabel("Employee"));
-        assertEquals(200L,   plan.totalForLabel("Customer"));
-        // Plain Person = 1000 − 400 − 200 = 400.
-        assertEquals(400L, bucketForLabels(plan, List.of("Person")).count());
-    }
-
-    @Test
-    void multiLevelHierarchyChainAppliesEveryAncestorLabel() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 1_000));
-        doc.getNodeLabels().add(hierarchy("Employee", "Person", 400));
-        doc.getNodeLabels().add(hierarchy("Manager", "Employee", 50));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        // Each label sums to the right total.
-        assertEquals(1_000L, plan.totalForLabel("Person"));
-        assertEquals(400L,   plan.totalForLabel("Employee"));
-        assertEquals(50L,    plan.totalForLabel("Manager"));
-
-        // The deepest bucket carries all three labels.
-        var managerBucket = bucketForLabels(plan, List.of("Person", "Employee", "Manager"));
-        assertNotNull(managerBucket);
-        assertEquals(50L, managerBucket.count());
-
-        // Plain-Employee bucket has Person + Employee but not Manager.
-        var plainEmployee = bucketForLabels(plan, List.of("Person", "Employee"));
-        assertNotNull(plainEmployee);
-        assertEquals(350L, plainEmployee.count());
-    }
-
-    @Test
-    void hierarchyWithoutExtendsAborts() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        var orphan = new LabelInfo("Orphan", 10, new ArrayList<>(), new ArrayList<>());
-        orphan.setRole(LabelRole.HIERARCHY);  // role set, but no extends
-        doc.getNodeLabels().add(orphan);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().contains("Orphan"));
-    }
-
-    @Test
-    void hierarchyExtendingMissingLabelAborts() {
-        var doc = newDoc();
-        var dangling = new LabelInfo("Manager", 10, new ArrayList<>(), new ArrayList<>());
-        dangling.setRole(LabelRole.HIERARCHY);
-        dangling.setExtendsLabel("PersonThatDoesNotExist");
-        doc.getNodeLabels().add(dangling);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().contains("PersonThatDoesNotExist"));
-    }
-
-    @Test
-    void hierarchyExtendsCycleAborts() {
-        var doc = newDoc();
-        var a = new LabelInfo("A", 10, new ArrayList<>(), new ArrayList<>());
-        a.setRole(LabelRole.HIERARCHY);
-        a.setExtendsLabel("B");
-        var b = new LabelInfo("B", 10, new ArrayList<>(), new ArrayList<>());
-        b.setRole(LabelRole.HIERARCHY);
-        b.setExtendsLabel("A");
-        doc.getNodeLabels().add(a);
-        doc.getNodeLabels().add(b);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().toLowerCase().contains("cycle"));
-    }
-
-    // ---------- TAG ----------
-
-    @Test
-    void tagApplicationProducesProportionalHostCounts() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 600));
-        doc.getNodeLabels().add(entity("Company", 400));
-        doc.getNodeLabels().add(tag("VIP", List.of("Person", "Company"), 100));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertEquals(100L, plan.totalForLabel("VIP"));
-        assertEquals(1, plan.tagApplies().size());
-        var apply = plan.tagApplies().getFirst();
-        // 600/1000 of 100 = 60, 400/1000 of 100 = 40.
-        assertEquals(60L, apply.hostCounts().get("Person"));
-        assertEquals(40L, apply.hostCounts().get("Company"));
-    }
-
-    @Test
-    void tagApplicationClampsToHostSize() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 10));
-        doc.getNodeLabels().add(tag("VIP", List.of("Person"), 100));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        // Tag asks for 100 but only 10 Persons exist; clamp to 10.
-        assertEquals(10L, plan.totalForLabel("VIP"));
-    }
-
-    @Test
-    void tagWithoutTaggedEntitiesAborts() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        // TAG-role label with no taggedEntities — the schema annotation is incomplete.
-        var orphan = new LabelInfo("AggregatedBOM", 200, new ArrayList<>(), new ArrayList<>());
-        orphan.setRole(LabelRole.TAG);
-        doc.getNodeLabels().add(orphan);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().contains("AggregatedBOM"));
-        assertTrue(ex.getMessage().contains("taggedEntities"));
-    }
-
-    @Test
-    void tagWithEmptyTaggedEntitiesAborts() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 100));
-        var orphan = new LabelInfo("OrphanTag", 10, new ArrayList<>(), new ArrayList<>());
-        orphan.setRole(LabelRole.TAG);
-        orphan.setTaggedEntities(new ArrayList<>());
-        doc.getNodeLabels().add(orphan);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().contains("OrphanTag"));
-    }
-
-    @Test
-    void multipleSchemaErrorsAreReportedTogether() {
-        // Both an orphan TAG and a broken HIERARCHY → one combined exception listing both.
-        var doc = newDoc();
-        var orphanTag = new LabelInfo("OrphanTag", 5, new ArrayList<>(), new ArrayList<>());
-        orphanTag.setRole(LabelRole.TAG);
-        doc.getNodeLabels().add(orphanTag);
-
-        var brokenHier = new LabelInfo("Manager", 5, new ArrayList<>(), new ArrayList<>());
-        brokenHier.setRole(LabelRole.HIERARCHY);
-        brokenHier.setExtendsLabel("Ghost");
-        doc.getNodeLabels().add(brokenHier);
-
-        var ex = assertThrows(IllegalStateException.class,
-                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
-        assertTrue(ex.getMessage().contains("OrphanTag"), "tag error missing");
-        assertTrue(ex.getMessage().contains("Ghost"), "hierarchy error missing");
-        assertTrue(ex.getMessage().contains("TAG labels missing taggedEntities"),
-                "tag section header missing");
-        assertTrue(ex.getMessage().contains("HIERARCHY labels with broken extends chain"),
-                "hierarchy section header missing");
-    }
-
-    // ---------- audit warnings ----------
-
-    @Test
-    void entityWithoutUniquenessIsRecordedInWarnings() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("WithoutConstraint", 50));
-        doc.getNodeLabels().add(entity("WithConstraint", 50));
-        doc.getConstraints().add(new ConstraintInfo(
-                "with_unique", "UNIQUENESS", "node", List.of("WithConstraint"), List.of("id")));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertTrue(plan.entityNoUniquenessWarnings().contains("WithoutConstraint"));
-        assertEquals(1, plan.entityNoUniquenessWarnings().size(),
-                "WithConstraint should not appear in warnings");
-    }
-
-    // ---------- skipped rels ----------
-
-    @Test
-    void relationshipWithEmptyEndpointPoolIsRecordedAsSkipped() {
-        var doc = newDoc();
-        doc.getNodeLabels().add(entity("Person", 10));
-        // Connection refs "Ghost" which is not in nodeLabels — labelRanges has nothing for Ghost.
-        doc.getRelationshipTypes().add(rel("HAUNTS", 5,
-                new Connection(List.of("Ghost"), List.of("Person"), 5)));
-
-        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
-
-        assertTrue(plan.rels().isEmpty(), "rel should not be planned");
-        assertEquals(1, plan.skippedRels().size());
-        var skipped = plan.skippedRels().getFirst();
-        assertEquals("HAUNTS", skipped.relType());
-        assertTrue(skipped.reason().contains("Ghost"),
-                "reason should name the missing label: " + skipped.reason());
-    }
-
-    // ---------- math helpers ----------
-
-    @Test
-    void scaledNodeCountClampsAtOneForPositiveSources() {
-        assertEquals(0L,  Scaling.scaledNodeCount(0L,    0.5d));
-        assertEquals(1L,  Scaling.scaledNodeCount(2L,    0.001d));
-        assertEquals(50L, Scaling.scaledNodeCount(100L,  0.5d));
-    }
-
-    @Test
-    void saturatingMultiplyAvoidsOverflow() {
-        assertEquals(Long.MAX_VALUE, Scaling.saturatingMultiply(Long.MAX_VALUE, 2L));
-        assertEquals(0L, Scaling.saturatingMultiply(0L, 1_000_000L));
-        assertEquals(12L, Scaling.saturatingMultiply(3L, 4L));
-    }
-
-    // ---------- DDL builders ----------
-
-    @Test
-    void uniquenessConstraintDdlUsesRequireIsUnique() {
-        var c = new ConstraintInfo("c1", "UNIQUENESS", "node", List.of("Person"), List.of("id"));
-        assertEquals("CREATE CONSTRAINT `c1` IF NOT EXISTS FOR (n:`Person`) REQUIRE n.`id` IS UNIQUE",
-                ConstraintDdl.build(c));
-    }
-
-    @Test
-    void compositeNodeKeyConstraintRendersTuple() {
-        var c = new ConstraintInfo("k1", "NODE_KEY", "node",
-                List.of("Person"), List.of("firstName", "lastName"));
-        assertEquals("CREATE CONSTRAINT `k1` IF NOT EXISTS FOR (n:`Person`) "
-                        + "REQUIRE (n.`firstName`, n.`lastName`) IS NODE KEY",
-                ConstraintDdl.build(c));
-    }
-
-    @Test
-    void rangeIndexDdlOnNodeProperty() {
-        var idx = new IndexInfo("i1", "RANGE", "node", List.of("Person"), List.of("email"),
-                "ONLINE", 0L, "");
-        assertEquals("CREATE RANGE INDEX `i1` IF NOT EXISTS FOR (n:`Person`) ON (n.`email`)",
-                IndexDdl.build(idx));
-    }
-
-    @Test
-    void lookupIndexSkipped() {
-        var idx = new IndexInfo("lookup", "LOOKUP", "node", List.of(), List.of(), "ONLINE", 0L, "");
-        assertNull(IndexDdl.build(idx));
-    }
-
-    // ---------- fixture helpers ----------
-
-    private static SchemaDocument newDoc() {
-        return new SchemaDocument("bolt://localhost:7687", "neo4j", "5.26.0", null);
-    }
-
-    private static LabelInfo entity(String name, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.ENTITY);
-        return l;
-    }
-
-    private static LabelInfo hierarchy(String name, String parent, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.HIERARCHY);
-        l.setExtendsLabel(parent);
-        return l;
-    }
-
-    private static LabelInfo tag(String name, List<String> taggedEntities, long count) {
-        var l = new LabelInfo(name, count, new ArrayList<>(), new ArrayList<>());
-        l.setRole(LabelRole.TAG);
-        l.setTaggedEntities(new ArrayList<>(taggedEntities));
-        return l;
-    }
-
-    private static RelationshipTypeInfo rel(String name, long count, Connection connection) {
-        return new RelationshipTypeInfo(name, count, new ArrayList<>(List.of(connection)), new ArrayList<>());
-    }
-
-    private static RelationshipTypeInfo parameterisedRel(String base, long count, Connection connection,
-                                                         List<String> instances) {
-        var typeParameters = List.of(new TypeParameter(0, List.of(instances.get(0))));
-        return new RelationshipTypeInfo(base, count, new ArrayList<>(List.of(connection)),
-                new ArrayList<>(), typeParameters, instances);
+    private static SchemaDocument docWith(NodeLabel[] labels, RelationshipType... relationships) {
+        return documentWith(labels(labels), CurrentModelFixtures.types(relationships),
+                Constraints.empty(), List.of(), List.of());
     }
 
     private static long relTarget(SeedPlan plan, String relType) {
@@ -451,7 +63,302 @@ class SchemaSeederPlanTest {
 
     private static SeedPlan.NodeCreate bucketForLabels(SeedPlan plan, List<String> labels) {
         return plan.nodeCreates().stream()
-                .filter(b -> b.labels().equals(labels))
+                .filter(bucket -> bucket.labels().equals(labels))
                 .findFirst().orElse(null);
+    }
+
+    @Test
+    void linearDownScaleAppliedToBothNodesAndRelationships() {
+        var doc = docWith(new NodeLabel[]{entity("Person", 1_000), entity("Company", 100)},
+                relationship("WORKS_AT", 500,
+                        connection(List.of("Person"), List.of("Company"), 500)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.1d));
+
+        assertEquals(100L, plan.totalForLabel("Person"));
+        assertEquals(10L, plan.totalForLabel("Company"));
+        assertEquals(50L, relTarget(plan, "WORKS_AT"));
+    }
+
+    @Test
+    void atLeastOneNodeRetainedWhenScaleRoundsToZero() {
+        var plan = seeder.plan(newDoc(entity("Rare", 3)), SeedOptions.defaults().withScale(0.01d));
+        assertEquals(1L, plan.totalForLabel("Rare"));
+    }
+
+    @Test
+    void connectionTargetCappedAtEndpointProduct() {
+        var doc = docWith(new NodeLabel[]{entity("A", 200), entity("B", 200)},
+                relationship("R", 1_000, connection(List.of("A"), List.of("B"), 1_000)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(0.01d));
+
+        assertEquals(2L, plan.totalForLabel("A"));
+        assertEquals(2L, plan.totalForLabel("B"));
+        assertEquals(4L, relTarget(plan, "R"));
+    }
+
+    @Test
+    void upscaleProducesProportionallyMoreNodesAndRels() {
+        var doc = docWith(new NodeLabel[]{entity("Person", 100)},
+                relationship("KNOWS", 250, connection(List.of("Person"), List.of("Person"), 250)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(10d));
+
+        assertEquals(1_000L, plan.totalForLabel("Person"));
+        assertEquals(2_500L, relTarget(plan, "KNOWS"));
+    }
+
+    @Test
+    void parameterisedRelTypesUnrollOneRelPlanPerInstance() {
+        var instances = List.of("PROMOTED_2024_Q1", "PROMOTED_2024_Q2",
+                "PROMOTED_2024_Q3", "PROMOTED_2024_Q4");
+        var doc = docWith(new NodeLabel[]{entity("Person", 100), entity("Department", 50)},
+                parameterised("PROMOTED", 400, instances, instances,
+                        connection(List.of("Person"), List.of("Department"), 400)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        for (var instance : instances) {
+            assertEquals(100L, relTarget(plan, instance), "instance=" + instance);
+        }
+        assertNull(planRelByType(plan, "PROMOTED"), "the family entry itself must not produce a plan");
+    }
+
+    @Test
+    void connectionToUnknownLabelIsSkipped() {
+        var doc = docWith(new NodeLabel[]{entity("Person", 100)},
+                relationship("HAUNTS", 10,
+                        connection(List.of("Ghost"), List.of("Person"), 10)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertTrue(plan.rels().isEmpty());
+    }
+
+    @Test
+    void multiLabelConnectionUsesFirstSortedLabelEachSide() {
+        var doc = docWith(new NodeLabel[]{entity("Person", 100), entity("Holder", 100),
+                        entity("Asset", 50), entity("Resource", 50)},
+                relationship("OWNS", 30,
+                        connection(List.of("Person", "Holder"), List.of("Asset", "Resource"), 30)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        var entry = planRelByType(plan, "OWNS");
+        assertEquals("Holder", entry.startLabel());
+        assertEquals("Asset", entry.endLabel());
+    }
+
+    @Test
+    void hierarchyChildCarvesNodesOutOfParentTotal() {
+        var doc = newDoc(entity("Person", 100), hierarchy("Employee", 40, "Person"));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertEquals(100L, plan.totalForLabel("Person"));
+        assertEquals(40L, plan.totalForLabel("Employee"));
+
+        var withSub = bucketForLabels(plan, List.of("Person", "Employee"));
+        assertNotNull(withSub);
+        assertEquals(40L, withSub.count());
+
+        var plain = bucketForLabels(plan, List.of("Person"));
+        assertNotNull(plain);
+        assertEquals(60L, plain.count());
+    }
+
+    @Test
+    void multipleHierarchyChildrenOfSameParent() {
+        var doc = newDoc(entity("Person", 1_000), hierarchy("Employee", 400, "Person"),
+                hierarchy("Customer", 200, "Person"));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertEquals(1_000L, plan.totalForLabel("Person"));
+        assertEquals(400L, plan.totalForLabel("Employee"));
+        assertEquals(200L, plan.totalForLabel("Customer"));
+        assertEquals(400L, bucketForLabels(plan, List.of("Person")).count());
+    }
+
+    @Test
+    void multiLevelHierarchyChainAppliesEveryAncestorLabel() {
+        var doc = newDoc(entity("Person", 1_000), hierarchy("Employee", 400, "Person"),
+                hierarchy("Manager", 50, "Employee"));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertEquals(1_000L, plan.totalForLabel("Person"));
+        assertEquals(400L, plan.totalForLabel("Employee"));
+        assertEquals(50L, plan.totalForLabel("Manager"));
+
+        var managerBucket = bucketForLabels(plan, List.of("Person", "Employee", "Manager"));
+        assertNotNull(managerBucket);
+        assertEquals(50L, managerBucket.count());
+
+        var plainEmployee = bucketForLabels(plan, List.of("Person", "Employee"));
+        assertNotNull(plainEmployee);
+        assertEquals(350L, plainEmployee.count());
+    }
+
+    @Test
+    void hierarchyWithoutParentAborts() {
+        var doc = newDoc(entity("Person", 100), hierarchy("Orphan", 10, null));
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
+        assertTrue(failure.getMessage().contains("Orphan"));
+    }
+
+    @Test
+    void hierarchyExtendingMissingLabelAborts() {
+        var doc = newDoc(hierarchy("Manager", 10, "PersonThatDoesNotExist"));
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
+        assertTrue(failure.getMessage().contains("PersonThatDoesNotExist"));
+    }
+
+    @Test
+    void hierarchyExtendsCycleAborts() {
+        var doc = newDoc(hierarchy("A", 10, "B"), hierarchy("B", 10, "A"));
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
+        assertTrue(failure.getMessage().toLowerCase().contains("cycle"));
+    }
+
+    @Test
+    void tagApplicationProducesProportionalHostCounts() {
+        var doc = newDoc(entity("Person", 600), entity("Company", 400),
+                tag("VIP", 100, "Person", "Company"));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertEquals(100L, plan.totalForLabel("VIP"));
+        assertEquals(1, plan.tagApplies().size());
+        var apply = plan.tagApplies().getFirst();
+        assertEquals(60L, apply.hostCounts().get("Person"));
+        assertEquals(40L, apply.hostCounts().get("Company"));
+    }
+
+    @Test
+    void tagApplicationClampsToHostSize() {
+        var doc = newDoc(entity("Person", 10), tag("VIP", 100, "Person"));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertEquals(10L, plan.totalForLabel("VIP"));
+    }
+
+    @Test
+    void tagWithoutTaggedEntitiesAborts() {
+        var doc = newDoc(entity("Person", 100), tag("AggregatedBOM", 200));
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
+        assertTrue(failure.getMessage().contains("AggregatedBOM"));
+        assertTrue(failure.getMessage().contains("taggedEntities"));
+    }
+
+    @Test
+    void manuallyClassifiedTagOwningPropertiesAborts() {
+        var doc = documentWith(
+                labels(entity("Person", 100),
+                        CurrentModelFixtures.label("VIP", 10,
+                                com.neo4j.skemadok.model.LabelRole.TAG, null,
+                                List.of("Person"),
+                                property("tier", "String", true),
+                                property("since", "String", true))),
+                RelationshipTypes.empty(), Constraints.empty(), List.of(), List.of());
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> new SchemaSeeder().plan(doc, SeedOptions.defaults().withScale(1d)));
+
+        assertTrue(failure.getMessage().contains("VIP"));
+        assertTrue(failure.getMessage().contains("tier"));
+        assertTrue(failure.getMessage().contains("since"));
+    }
+
+    @Test
+    void multipleSchemaErrorsAreReportedTogether() {
+        var doc = newDoc(tag("OrphanTag", 5), hierarchy("Manager", 5, "Ghost"));
+
+        var failure = assertThrows(IllegalStateException.class,
+                () -> seeder.plan(doc, SeedOptions.defaults().withScale(1d)));
+        assertTrue(failure.getMessage().contains("OrphanTag"));
+        assertTrue(failure.getMessage().contains("Ghost"));
+        assertTrue(failure.getMessage().contains("TAG labels missing taggedEntities"));
+        assertTrue(failure.getMessage().contains("HIERARCHY labels with broken extends chain"));
+    }
+
+    @Test
+    void relationshipWithEmptyEndpointPoolIsRecordedAsSkipped() {
+        var doc = docWith(new NodeLabel[]{entity("Person", 10)},
+                relationship("HAUNTS", 5,
+                        connection(List.of("Ghost"), List.of("Person"), 5)));
+
+        var plan = seeder.plan(doc, SeedOptions.defaults().withScale(1d));
+
+        assertTrue(plan.rels().isEmpty());
+        assertEquals(1, plan.skippedRels().size());
+        var skipped = plan.skippedRels().getFirst();
+        assertEquals("HAUNTS", skipped.relType());
+        assertTrue(skipped.reason().contains("Ghost"));
+    }
+
+    @Test
+    void scaledNodeCountClampsAtOneForPositiveSources() {
+        assertEquals(0L, Scaling.scaledNodeCount(0L, 0.5d));
+        assertEquals(1L, Scaling.scaledNodeCount(2L, 0.001d));
+        assertEquals(50L, Scaling.scaledNodeCount(100L, 0.5d));
+    }
+
+    @Test
+    void saturatingMultiplyAvoidsOverflow() {
+        assertEquals(Long.MAX_VALUE, Scaling.saturatingMultiply(Long.MAX_VALUE, 2L));
+        assertEquals(0L, Scaling.saturatingMultiply(0L, 1_000_000L));
+        assertEquals(12L, Scaling.saturatingMultiply(3L, 4L));
+    }
+
+    @Test
+    void uniquenessConstraintDdlUsesRequireIsUnique() {
+        var constraint = nodeConstraint("c1", "UNIQUENESS", "Person", "id");
+        assertEquals("CREATE CONSTRAINT `c1` IF NOT EXISTS FOR (n:`Person`) REQUIRE n.`id` IS UNIQUE",
+                ConstraintDdl.build(constraint));
+    }
+
+    @Test
+    void cypher25UniquenessSpellingsRenderRequireIsUnique() {
+        var node = nodeConstraint("c1", "NODE_PROPERTY_UNIQUENESS", "Person", "id");
+        assertEquals("CREATE CONSTRAINT `c1` IF NOT EXISTS FOR (n:`Person`) REQUIRE n.`id` IS UNIQUE",
+                ConstraintDdl.build(node));
+
+        var rel = CurrentModelFixtures.relationshipConstraint(
+                "c2", "RELATIONSHIP_PROPERTY_UNIQUENESS", "KNOWS", "order");
+        assertEquals("CREATE CONSTRAINT `c2` IF NOT EXISTS FOR ()-[r:`KNOWS`]-() "
+                        + "REQUIRE r.`order` IS UNIQUE",
+                ConstraintDdl.build(rel));
+    }
+
+    @Test
+    void compositeNodeKeyConstraintRendersTuple() {
+        var constraint = nodeConstraint("k1", "NODE_KEY", "Person", "firstName", "lastName");
+        assertEquals("CREATE CONSTRAINT `k1` IF NOT EXISTS FOR (n:`Person`) "
+                        + "REQUIRE (n.`firstName`, n.`lastName`) IS NODE KEY",
+                ConstraintDdl.build(constraint));
+    }
+
+    @Test
+    void rangeIndexDdlOnNodeProperty() {
+        var value = index("i1", "RANGE", EntityKind.NODE, List.of("Person"), List.of("email"));
+        assertEquals("CREATE RANGE INDEX `i1` IF NOT EXISTS FOR (n:`Person`) ON (n.`email`)",
+                IndexDdl.build(value));
+    }
+
+    @Test
+    void lookupIndexSkipped() {
+        var value = index("lookup", "LOOKUP", EntityKind.NODE, List.of(), List.of());
+        assertNull(IndexDdl.build(value));
     }
 }

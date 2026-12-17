@@ -1,28 +1,57 @@
 package com.neo4j.skemadok.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neo4j.skemadok.model.SchemaDocument;
-import org.springframework.http.HttpStatus;
+import com.neo4j.skemadok.schemafile.SchemaFiles;
+import com.neo4j.skemadok.schemafile.SchemaFormatException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 
 /**
- * Thin file-backed service for the schema document.
- * No in-memory document state — every read comes from disk, every write goes to disk.
+ * File-backed schema access for the UI.
+ *
+ * <p>There is no in-memory document. Every read goes through the shared file boundary and
+ * always returns the current model, whatever version the file carries. Every write encodes
+ * the current format and replaces the target atomically.
  */
 @Service
 public class SchemaService {
 
-    private final ObjectMapper objectMapper;
+    /**
+     * Message for requests that arrive before the schema file path is registered.
+     */
+    public static final String NOT_READY_MESSAGE = "Schema not loaded. The UI is still starting up.";
+
+    /**
+     * Prefix for an IOException that reports a read failure of the stored schema file.
+     */
+    public static final String READ_FAILURE_PREFIX = "Failed to read schema document: ";
+
+    /**
+     * Prefix for an IOException that reports a write failure of the stored schema file.
+     */
+    public static final String PERSIST_FAILURE_PREFIX = "Failed to persist schema document: ";
+
+    private final SchemaFiles files;
+    private final Clock clock;
     private Path filePath;
 
-    public SchemaService(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    @Autowired
+    public SchemaService(SchemaFiles files) {
+        this(files, Clock.systemUTC());
+    }
+
+    /**
+     * Test seam for the edit timestamp. Production callers use the system clock.
+     */
+    SchemaService(SchemaFiles files, Clock clock) {
+        this.files = files;
+        this.clock = clock;
     }
 
     /**
@@ -45,36 +74,37 @@ public class SchemaService {
     }
 
     /**
-     * Reads the schema document from disk.
+     * Reads and migrates the schema document from disk without writing anything back.
      */
-    public SchemaDocument load() {
+    public SchemaDocument load() throws IOException {
         assertReady();
         try {
-            return objectMapper.readValue(filePath.toFile(), SchemaDocument.class);
+            return files.read(filePath);
+        } catch (SchemaFormatException e) {
+            throw e;
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Failed to read schema document: " + e.getMessage());
+            throw new IOException(READ_FAILURE_PREFIX + e.getMessage(), e);
         }
     }
 
     /**
-     * Sets lastEditedAt and writes the document to disk.
+     * Stamps the document with a fresh edit time and writes the current format atomically.
      */
-    public void save(SchemaDocument document) {
+    public void save(SchemaDocument document) throws IOException {
         assertReady();
-        document.setLastEditedAt(Instant.now());
+        var edited = document.withLastEditedAt(Instant.now(clock));
         try {
-            objectMapper.writerWithDefaultPrettyPrinter().writeValue(filePath.toFile(), document);
+            files.write(filePath, edited);
+        } catch (SchemaFormatException e) {
+            throw e;
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Failed to persist schema document: " + e.getMessage());
+            throw new IOException(PERSIST_FAILURE_PREFIX + e.getMessage(), e);
         }
     }
 
     private void assertReady() {
         if (filePath == null) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Schema not loaded. The UI is still starting up.");
+            throw new IllegalStateException(NOT_READY_MESSAGE);
         }
     }
 }

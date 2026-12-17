@@ -1,15 +1,26 @@
 <template>
   <div class="app-shell">
     <header class="app-topbar">
-      <h1>SkemaDok</h1>
+      <h1 class="app-brand">
+        <svg aria-hidden="true" class="app-logo" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+          <rect class="logo-node" height="8" rx="2.5" width="11" x="4" y="4"/>
+          <path class="logo-node" d="M19 12H23L28 17V25A3 3 0 0 1 25 28H19A3 3 0 0 1 16 25V15A3 3 0 0 1 19 12Z"/>
+          <path class="logo-fold" d="M23 12V14A3 3 0 0 0 26 17H28Z"/>
+          <path class="logo-lines" d="M19.5 21H24M19.5 24.5H22"/>
+          <path class="logo-edge" d="M9.5 12V19Q9.5 20.5 11 20.5H16"/>
+        </svg>
+        SkemaDok
+      </h1>
       <span v-if="store.document" class="db-badge">
-        {{ store.document.databaseName }}
-        <span v-if="store.document.databaseVersion" class="db-version">v{{ store.document.databaseVersion }}</span>
+        {{ store.document.database.name }}
+        <span v-if="store.document.database.version" class="db-version">v{{ store.document.database.version }}</span>
       </span>
       <span v-if="store.document" class="ts-strip">
-        <span class="ts-item" :title="store.document.capturedAt">synced {{ formatTs(store.document.capturedAt) }}</span>
+        <span :title="store.document.capturedAt" class="ts-item">synced {{ formatTs(store.document.capturedAt) }}</span>
         <span class="ts-sep">·</span>
-        <span class="ts-item" :title="store.document.lastEditedAt">edited {{ formatTs(store.document.lastEditedAt) }}</span>
+        <span :title="store.document.lastEditedAt" class="ts-item">edited {{
+            formatTs(store.document.lastEditedAt)
+          }}</span>
       </span>
       <nav>
         <RouterLink to="/metadata">Metadata</RouterLink>
@@ -18,21 +29,23 @@
       </nav>
       <div class="save-controls">
         <button
-          class="save-btn"
-          :class="{ dirty: store.dirty }"
-          :disabled="!store.dirty || saving"
-          :title="store.dirty ? 'Save changes to disk' : 'No unsaved changes'"
-          @click="save"
-        >{{ saving ? 'Saving…' : 'Save' }}</button>
+            :class="{ dirty: store.dirty }"
+            :disabled="!store.dirty || saving"
+            :title="store.dirty ? 'Save changes to disk' : 'No unsaved changes'"
+            class="save-btn"
+            @click="save"
+        >{{ saving ? 'Saving…' : 'Save' }}
+        </button>
         <button
-          class="restore-btn"
-          :disabled="restoring"
-          title="Discard all changes and reload from disk"
-          @click="restore"
-        >{{ restoring ? 'Reloading…' : 'Restore' }}</button>
+            :disabled="restoring"
+            class="restore-btn"
+            title="Discard all changes and reload from disk"
+            @click="restore"
+        >{{ restoring ? 'Reloading…' : 'Restore' }}
+        </button>
       </div>
-      <button class="theme-btn" :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'" @click="toggleTheme">
-        <i :class="isDark ? 'pi pi-sun' : 'pi pi-moon'" />
+      <button :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'" class="theme-btn" @click="toggleTheme">
+        <i :class="isDark ? 'pi pi-sun' : 'pi pi-moon'"/>
       </button>
     </header>
 
@@ -41,16 +54,16 @@
       <div v-else-if="store.error" class="status-overlay error">
         Could not load schema: {{ store.error }}
       </div>
-      <RouterView v-else />
+      <RouterView v-else/>
     </main>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
-import { useSchemaStore } from './stores/schema.js'
-import { schemaApi } from './api/schemaApi.js'
+import {onMounted, ref} from 'vue'
+import {RouterLink, RouterView} from 'vue-router'
+import {useSchemaStore} from './stores/schema.js'
+import {schemaApi} from './api/schemaApi.js'
 
 const store = useSchemaStore()
 onMounted(async () => {
@@ -63,7 +76,7 @@ onMounted(async () => {
   }
 })
 
-const saving   = ref(false)
+const saving = ref(false)
 const restoring = ref(false)
 
 async function save() {

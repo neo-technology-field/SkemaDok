@@ -1,186 +1,212 @@
 package com.neo4j.skemadok.merge;
 
-import com.neo4j.skemadok.model.*;
+import com.neo4j.skemadok.model.Annotations;
+import com.neo4j.skemadok.model.NodeLabel;
+import com.neo4j.skemadok.model.NodeLabels;
+import com.neo4j.skemadok.model.Properties;
+import com.neo4j.skemadok.model.Property;
+import com.neo4j.skemadok.model.RelationshipPattern;
+import com.neo4j.skemadok.model.RelationshipType;
+import com.neo4j.skemadok.model.RelationshipTypes;
+import com.neo4j.skemadok.model.SchemaDocument;
+import com.neo4j.skemadok.model.TypeParameter;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 /**
- * Merges a fresh schema snapshot into an annotated schema document.
- * <p>
- * Merge rules:
- * - New labels / relationship types from the snapshot are added.
- * - Entities still present retain their user annotations (descriptions, property descriptions).
- * - Entities no longer in the database are flagged with {@code removed: true} and kept.
- * - Indexes and constraints are always replaced with the snapshot values (no annotations on them).
- * - Views are always preserved from the existing document.
+ * Merges a fresh schema snapshot into an annotated current document.
+ *
+ * <p>Both inputs are current and immutable. The result is a new document. Neither input,
+ * including its views and layouts, is modified. Statistics, properties, pattern examples and
+ * instances come from the snapshot. Classification, annotations, display settings and the
+ * matching property and parameter annotations come from the existing document, including
+ * deliberately cleared values. A still-present entity losing an annotated property or
+ * annotated parameter slot is refused before any result object is built.
  */
 public class SchemaMerger {
 
     /**
      * @param existing the annotated document held by the user
-     * @param incoming the fresh snapshot just collected from Neo4j
-     * @return merged document
+     * @param incoming the fresh snapshot collected from Neo4j
+     * @return a newly built current document
+     * @throws MergeConflictException when the snapshot would discard a manual annotation
      */
     public SchemaDocument merge(SchemaDocument existing, SchemaDocument incoming) {
+        refuseLostAnnotations(existing, incoming);
 
-        var merged = new SchemaDocument(
-                incoming.getDatabaseAddress(), incoming.getDatabaseName(),
-                incoming.getDatabaseVersion(), incoming.getCapturedAt()
-        );
-        merged.setLastEditedAt(existing.getLastEditedAt());
-        merged.setNodeLabels(mergeLabels(existing.getNodeLabels(), incoming.getNodeLabels()));
-        merged.setRelationshipTypes(mergeRelTypes(existing.getRelationshipTypes(), incoming.getRelationshipTypes()));
-        merged.setIndexes(incoming.getIndexes());
-        merged.setConstraints(incoming.getConstraints());
-        merged.setViews(existing.getViews());
-        return merged;
+        var nodeLabels = mergeNodeLabels(existing.nodeLabels(), incoming.nodeLabels());
+        var relationshipTypes = mergeRelationshipTypes(
+                existing.relationshipTypes(), incoming.relationshipTypes());
+
+        return new SchemaDocument(
+                incoming.capturedAt(),
+                existing.lastEditedAt(),
+                incoming.database(),
+                nodeLabels,
+                relationshipTypes,
+                incoming.constraints(),
+                incoming.indexes(),
+                existing.views());
     }
 
-    private List<LabelInfo> mergeLabels(List<LabelInfo> existing, List<LabelInfo> incoming) {
-
-        Map<String, LabelInfo> existingByName = existing.stream().collect(Collectors.toMap(LabelInfo::getName, l -> l));
-
-        List<LabelInfo> result = new ArrayList<>();
-
-        // Process incoming labels — update or add
-        for (LabelInfo newLabel : incoming) {
-            LabelInfo old = existingByName.get(newLabel.getName());
-            if (old != null) {
-                preserveLabelAnnotations(old, newLabel);
-            }
-            result.add(newLabel);
+    private NodeLabels mergeNodeLabels(NodeLabels existing, NodeLabels incoming) {
+        var values = new ArrayList<NodeLabel>();
+        for (var label : incoming) {
+            var old = existing.find(label.name());
+            values.add(old.map(previous -> mergeLabel(previous, label)).orElse(label));
         }
-
-        // Flag any existing labels not present in the incoming snapshot
-        Set<String> incomingNames = incoming.stream().map(LabelInfo::getName).collect(Collectors.toSet());
-        for (LabelInfo old : existing) {
-            if (!incomingNames.contains(old.getName())) {
-                old.setRemoved(true);
-                result.add(old);
+        for (var old : existing) {
+            if (incoming.find(old.name()).isEmpty()) {
+                values.add(old.withRemoved(true));
             }
         }
-
-        result.sort(Comparator.comparing(LabelInfo::getName));
-        return result;
+        return NodeLabels.of(values);
     }
 
-    private List<RelationshipTypeInfo> mergeRelTypes(List<RelationshipTypeInfo> existing, List<RelationshipTypeInfo> incoming) {
-        Map<String, RelationshipTypeInfo> existingByName = existing.stream().collect(Collectors.toMap(RelationshipTypeInfo::getName, r -> r));
+    private NodeLabel mergeLabel(NodeLabel existing, NodeLabel incoming) {
+        return incoming
+                .withClassification(existing.classification())
+                .withAnnotations(existing.annotations())
+                .withDisplay(existing.display())
+                .withProperties(mergeProperties(existing.properties(), incoming.properties()));
+    }
 
-        List<RelationshipTypeInfo> result = new ArrayList<>();
-
-        for (RelationshipTypeInfo newRel : incoming) {
-            RelationshipTypeInfo old = existingByName.get(newRel.getName());
-            if (old != null) {
-                preserveRelAnnotations(old, newRel);
-            }
-            result.add(newRel);
+    private RelationshipTypes mergeRelationshipTypes(RelationshipTypes existing,
+                                                     RelationshipTypes incoming) {
+        var values = new ArrayList<RelationshipType>();
+        for (var type : incoming) {
+            var old = existing.find(type.name());
+            values.add(old.map(previous -> mergeRelationshipType(previous, type)).orElse(type));
         }
-
-        Set<String> incomingNames = incoming.stream().map(RelationshipTypeInfo::getName).collect(Collectors.toSet());
-        for (RelationshipTypeInfo old : existing) {
-            if (!incomingNames.contains(old.getName())) {
-                old.setRemoved(true);
-                result.add(old);
+        for (var old : existing) {
+            if (incoming.find(old.name()).isEmpty()) {
+                values.add(old.withRemoved(true));
             }
         }
+        return RelationshipTypes.of(values);
+    }
 
-        result.sort(Comparator.comparing(RelationshipTypeInfo::getName));
-        return result;
+    private RelationshipType mergeRelationshipType(RelationshipType existing,
+                                                   RelationshipType incoming) {
+        return incoming
+                .withAnnotations(existing.annotations())
+                .withDisplay(existing.display())
+                .withProperties(mergeProperties(existing.properties(), incoming.properties()))
+                .withPattern(mergePattern(existing, incoming));
     }
 
     /**
-     * Copies user-added annotations from old to newLabel (which has fresh structural data).
+     * Takes observed parameters and instances from the snapshot. It keeps the existing annotation for each
+     * position that still exists. It does not recreate a missing position because the preflight refuses a
+     * merge that would drop an annotated position.
      */
-    private void preserveLabelAnnotations(LabelInfo old, LabelInfo newLabel) {
-        if (isPresent(old.getDescription())) {
-            newLabel.setDescription(old.getDescription());
+    private RelationshipPattern mergePattern(RelationshipType existing, RelationshipType incoming) {
+        var incomingPattern = incoming.pattern();
+        var existingPattern = existing.pattern();
+        if (incomingPattern == null || existingPattern == null) {
+            return incomingPattern;
         }
-        if (isPresent(old.getDataSource())) {
-            newLabel.setDataSource(old.getDataSource());
+        var merged = new ArrayList<TypeParameter>();
+        for (var parameter : incomingPattern.parameters()) {
+            var previous = findPosition(existingPattern, parameter.position());
+            merged.add(previous
+                    .map(old -> new TypeParameter(parameter.position(), parameter.exampleValues(),
+                            old.annotations()))
+                    .orElse(parameter));
         }
-        if (isPresent(old.getExtendsLabel())) {
-            newLabel.setExtendsLabel(old.getExtendsLabel());
-        }
-        if (!old.getTaggedEntities().isEmpty()) {
-            newLabel.setTaggedEntities(new ArrayList<>(old.getTaggedEntities()));
-        }
-        if (isPresent(old.getColor())) {
-            newLabel.setColor(old.getColor());
-        }
-        if (!old.getDisplayProperties().isEmpty()) {
-            newLabel.setDisplayProperties(new ArrayList<>(old.getDisplayProperties()));
-        }
-        mergePropertyAnnotations(old.getProperties(), newLabel.getProperties());
-    }
-
-    private void preserveRelAnnotations(RelationshipTypeInfo old, RelationshipTypeInfo newRel) {
-        if (isPresent(old.getDescription())) {
-            newRel.setDescription(old.getDescription());
-        }
-        if (isPresent(old.getDataSource())) {
-            newRel.setDataSource(old.getDataSource());
-        }
-        if (!old.getDisplayProperties().isEmpty()) {
-            newRel.setDisplayProperties(new ArrayList<>(old.getDisplayProperties()));
-        }
-        mergePropertyAnnotations(old.getProperties(), newRel.getProperties());
-        mergeTypeParameterAnnotations(old.getTypeParameters(), newRel.getTypeParameters());
-    }
-
-    private boolean isPresent(String value) {
-        return value != null && !value.isBlank();
+        return new RelationshipPattern(merged, incomingPattern.instances());
     }
 
     /**
-     * Copies user-provided variable names and descriptions for type parameter slots from the old entry.
-     * Matched by position; unmatched positions in the new entry are left as-is.
+     * Copies the existing annotation onto each property that still exists. Statistics come
+     * from the incoming property, so a fresh count or type list is never held back by an
+     * old annotation.
      */
-    private void mergeTypeParameterAnnotations(List<TypeParameter> oldParams, List<TypeParameter> newParams) {
-        if (oldParams == null || newParams == null) {
+    private Properties mergeProperties(Properties existing, Properties incoming) {
+        var merged = new ArrayList<Property>();
+        for (var property : incoming) {
+            var old = existing.find(property.name());
+            merged.add(old.map(previous -> property.withAnnotations(previous.annotations()))
+                    .orElse(property));
+        }
+        return Properties.of(merged);
+    }
+
+    /**
+     * Builds every conflict before any result object exists. Absent entities are retained
+     * whole and are not checked, because their annotations are not being lost.
+     */
+    private void refuseLostAnnotations(SchemaDocument existing, SchemaDocument incoming) {
+        var conflicts = new ArrayList<MergeConflictException.Conflict>();
+
+        for (var oldLabel : existing.nodeLabels()) {
+            var newLabel = incoming.nodeLabels().find(oldLabel.name());
+            if (newLabel.isPresent()) {
+                collectPropertyConflicts("label", oldLabel.name(), oldLabel.properties(),
+                        newLabel.get().properties(), conflicts);
+            }
+        }
+
+        for (var oldType : existing.relationshipTypes()) {
+            var newType = incoming.relationshipTypes().find(oldType.name());
+            if (newType.isPresent()) {
+                collectPropertyConflicts("relationship type", oldType.name(),
+                        oldType.properties(), newType.get().properties(), conflicts);
+                collectParameterConflicts(oldType, newType.get(), conflicts);
+            }
+        }
+
+        if (!conflicts.isEmpty()) {
+            throw new MergeConflictException(conflicts);
+        }
+    }
+
+    private void collectPropertyConflicts(String entityKind, String entityName,
+                                          Properties existing, Properties incoming,
+                                          List<MergeConflictException.Conflict> conflicts) {
+        for (var property : existing) {
+            if (annotated(property.annotations()) && incoming.find(property.name()).isEmpty()) {
+                conflicts.add(MergeConflictException.Conflict.property(
+                        entityKind, entityName, property.name()));
+            }
+        }
+    }
+
+    private void collectParameterConflicts(RelationshipType existing, RelationshipType incoming,
+                                           List<MergeConflictException.Conflict> conflicts) {
+        var existingPattern = existing.pattern();
+        if (existingPattern == null) {
             return;
         }
-        Map<Integer, TypeParameter> oldByPosition = oldParams.stream()
-                .collect(Collectors.toMap(TypeParameter::position, p -> p));
-        for (int i = 0; i < newParams.size(); i++) {
-            TypeParameter newParam = newParams.get(i);
-            TypeParameter old = oldByPosition.get(newParam.position());
-            if (old == null) {
+        var incomingPattern = incoming.pattern();
+        for (var parameter : existingPattern.parameters()) {
+            if (!annotated(parameter)) {
                 continue;
             }
-            var updated = newParam;
-            // Preserve user-assigned name when it differs from the positional default
-            String defaultName = "v" + (newParam.position() + 1);
-            if (!old.name().equals(defaultName)) {
-                updated = updated.withName(old.name());
-            }
-            if (!old.description().isBlank()) {
-                updated = updated.withDescription(old.description());
-            }
-            if (updated != newParam) {
-                newParams.set(i, updated);
+            var present = incomingPattern != null
+                    && findPosition(incomingPattern, parameter.position()).isPresent();
+            if (!present) {
+                conflicts.add(MergeConflictException.Conflict.parameter(
+                        "relationship type", existing.name(), parameter.position()));
             }
         }
     }
 
-    /**
-     * Copies property annotations from old list to matching properties in the new list.
-     */
-    private void mergePropertyAnnotations(List<PropertyInfo> oldProps, List<PropertyInfo> newProps) {
-        Map<String, PropertyInfo> oldByName = oldProps.stream()
-                .collect(Collectors.toMap(PropertyInfo::name, p -> p));
+    private static Optional<TypeParameter> findPosition(RelationshipPattern pattern, int position) {
+        return pattern.parameters().stream()
+                .filter(parameter -> parameter.position() == position)
+                .findFirst();
+    }
 
-        for (int i = 0; i < newProps.size(); i++) {
-            PropertyInfo newProp = newProps.get(i);
-            PropertyInfo oldProp = oldByName.get(newProp.name());
-            if (oldProp != null) {
-                var desc = isPresent(oldProp.description()) ? oldProp.description() : newProp.description();
-                var src = isPresent(oldProp.dataSource()) ? oldProp.dataSource() : newProp.dataSource();
-                if (!desc.equals(newProp.description()) || !src.equals(newProp.dataSource())) {
-                    newProps.set(i, newProp.withAnnotations(desc, src));
-                }
-            }
-        }
+    private static boolean annotated(Annotations annotations) {
+        return !annotations.description().isEmpty() || !annotations.dataSource().isEmpty();
+    }
+
+    private static boolean annotated(TypeParameter parameter) {
+        var annotations = parameter.annotations();
+        return !annotations.name().equals("v" + (parameter.position() + 1))
+                || !annotations.description().isEmpty();
     }
 }

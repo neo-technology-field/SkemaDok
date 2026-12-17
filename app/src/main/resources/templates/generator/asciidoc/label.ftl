@@ -1,23 +1,23 @@
 === ${label.name}
 
-Role: `${label.role!"ENTITY"}` — ${label.nodeCount} nodes<#if viewNames?has_content> | _Appears in: ${viewNames?join(", ")}_</#if>
+Role: `${label.classification.role!"ENTITY"}` — ${label.statistics.nodeCount} nodes<#if viewNames?has_content> | _Appears in: ${viewNames?join(", ")}_</#if>
 
-<#if label.dataSource?has_content && includeDataSource>
-_Source: ${label.dataSource}_
-
-</#if>
-<#if label.description?has_content>
-${label.description}
+<#if label.annotations.dataSource?has_content && includeDataSource>
+    _Source: ${label.annotations.dataSource}_
 
 </#if>
-<#if label.properties?has_content>
-[%header,cols="2,2,1,4<#if includeDataSource>,3</#if>"]
-|===
-|Property|Type(s)|Mandatory|Description<#if includeDataSource>|Data source</#if>
+<#if label.annotations.description?has_content>
+    ${label.annotations.description}
 
-<#list label.properties as p>
-|`${p.name}`|${p.types?join(", ")}|${p.nullable?then("no","yes")}|${p.description}<#if includeDataSource>|${p.dataSource!""}</#if>
-</#list>
-|===
+</#if>
+<#if label.properties.values()?has_content>
+    [%header,cols="2,2,1,4<#if includeDataSource>,3</#if>"]
+    |===
+    |Property|Type(s)|Mandatory|Description<#if includeDataSource>|Data source</#if>
+
+    <#list label.properties.values() as p>
+        |`${p.name}`|${p.statistics.types?join(", ")}|${p.statistics.nullable?then("no","yes")}|${p.annotations.description}<#if includeDataSource>|${p.annotations.dataSource!""}</#if>
+    </#list>
+    |===
 
 </#if>

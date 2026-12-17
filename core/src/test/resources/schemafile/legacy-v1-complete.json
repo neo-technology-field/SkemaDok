@@ -1,0 +1,22 @@
+{
+  "$schema": "skemadok/1.0",
+  "capturedAt": "2026-11-03T10:00:00Z",
+  "lastEditedAt": "2026-11-03T11:00:00Z",
+  "databaseAddress": "bolt://example.invalid:7687",
+  "databaseName": "sample",
+  "databaseVersion": "5.26.0",
+  "nodeLabels": [
+    {"name": "Person", "nodeCount": 6, "coLabels": ["VIP", "Employee"], "role": "ENTITY", "properties": [
+      {"name": "source", "types": ["String"], "nullable": false, "distinctValueCount": 2, "distinctValueCountCapped": false, "description": "Source system", "dataSource": "CRM"},
+      {"name": "external", "types": ["String"], "nullable": false, "distinctValueCount": 4, "distinctValueCountCapped": false, "description": "External reference", "dataSource": "CRM"}
+    ], "description": "Person record", "dataSource": "CRM", "extends": null, "taggedEntities": [], "color": "#2d6a4f", "displayProperties": ["source", "external"], "removed": false, "compositeGroups": [{"properties": ["external", "source"], "kind": "NODE_PROPERTY_UNIQUENESS", "tupleDistinctCount": 6}]},
+    {"name": "Employee", "nodeCount": 2, "coLabels": ["Person"], "role": "HIERARCHY", "properties": [{"name": "badge", "types": ["String"], "nullable": false, "distinctValueCount": 2, "distinctValueCountCapped": false, "description": "Badge number", "dataSource": "HR"}], "description": "Employee record", "dataSource": "HR", "extends": "Person", "taggedEntities": [], "displayProperties": ["badge"]},
+    {"name": "VIP", "nodeCount": 2, "coLabels": ["Person"], "role": "TAG", "properties": [], "description": "Priority customer", "dataSource": "CRM", "extends": null, "taggedEntities": ["Person"]}
+  ],
+  "relationshipTypes": [
+    {"name": "KNOWS_", "count": 2, "connections": [{"startLabels": ["Person"], "endLabels": ["Person"], "count": 4}], "properties": [], "description": "Reported acquaintance", "dataSource": "CRM", "typeParameters": [{"position": 0, "name": "quarter", "description": "Reporting quarter", "exampleValues": ["Q1", "Q2"]}], "instances": ["KNOWS_Q1", "KNOWS_Q2"], "displayProperties": [], "removed": false, "parameterized": true}
+  ],
+  "constraints": [{"name": "person_ref", "type": "UNIQUENESS", "entityType": "node", "labelsOrTypes": ["Person"], "properties": ["source", "external"]}],
+  "indexes": [{"name": "person_source", "type": "RANGE", "entityType": "node", "labelsOrTypes": ["Person"], "properties": ["source"], "state": "ONLINE", "readCount": 7, "indexConfig": "{}"}],
+  "views": [{"name": "People", "description": "People overview", "labels": ["Person", "Employee", "VIP"], "relationshipTypes": ["KNOWS_"], "layout": {"nodes": {"Person": {"x": 100.0, "y": 200.0}, "Employee": {"x": 300.0, "y": 400.0}}, "edgeWaypoints": {"KNOWS_--Person--Person": [{"x": 150.0, "y": 180.0}]}, "zoom": 0.75, "panX": 12.0, "panY": -8.0, "hierarchyMode": "boxes", "routeDirection": "LR"}}]
+}

@@ -1,5 +1,6 @@
 package com.neo4j.skemadok.bulk;
 
+import com.neo4j.skemadok.model.PropertyType;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
@@ -10,17 +11,18 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Maps SkemaDok property types to Parquet physical types and neo4j-admin column name suffixes.
+ * Maps SkemaDok property types to Parquet physical types and neo4j-admin column suffixes.
  *
- * <p>All integer variants use INT64 (not INT32) to avoid signed-overflow issues and because
- * neo4j-admin coerces the value based on the column-name type hint, not the Parquet physical type.
+ * All integer variants use INT64 to avoid signed-overflow issues. neo4j-admin coerces the value from
+ * the column-name type hint, not from the Parquet physical type.
  *
- * <p>Temporal and array types are serialised as UTF-8 strings. Neo4j's {@code import full} accepts
- * ISO-8601 strings for temporal columns and semicolon-separated strings for array columns.
+ * Temporal and array values use UTF-8 strings. Neo4j {@code import full} accepts ISO-8601 strings for
+ * temporal columns and semicolon-separated strings for array columns.
  */
 final class ParquetTypeMapper {
 
-    private ParquetTypeMapper() {}
+    private ParquetTypeMapper() {
+    }
 
     /**
      * Returns the column name suffix for use in neo4j-admin import headers.
@@ -30,20 +32,28 @@ final class ParquetTypeMapper {
         if (types == null || types.size() != 1) {
             return "STRING";
         }
-        return switch (types.getFirst()) {
-            case "Long" -> "LONG";
-            case "Integer", "Int" -> "INT";
-            case "Double", "Float" -> "FLOAT";
-            case "Boolean" -> "BOOLEAN";
-            case "Date" -> "DATE";
-            case "LocalDateTime" -> "LOCALDATETIME";
-            case "DateTime", "ZonedDateTime" -> "DATETIME";
-            case "Time" -> "TIME";
-            case "LocalTime" -> "LOCALTIME";
-            case "StringArray" -> "STRING[]";
-            case "LongArray", "IntegerArray" -> "LONG[]";
-            case "DoubleArray", "FloatArray" -> "FLOAT[]";
-            case "BooleanArray" -> "BOOLEAN[]";
+        return PropertyType.parse(types.getFirst())
+                .map(ParquetTypeMapper::neo4jTypeSuffix)
+                .orElse("STRING");
+    }
+
+    private static String neo4jTypeSuffix(PropertyType.Parsed parsed) {
+        var scalarSuffix = switch (parsed.base()) {
+            case LONG -> "LONG";
+            case DOUBLE -> "FLOAT";
+            case BOOLEAN -> "BOOLEAN";
+            case DATE -> "DATE";
+            case LOCAL_DATE_TIME -> "LOCALDATETIME";
+            case DATE_TIME -> "DATETIME";
+            case TIME -> "TIME";
+            case LOCAL_TIME -> "LOCALTIME";
+            case STRING, DURATION, POINT -> "STRING";
+        };
+        if (!parsed.array()) {
+            return scalarSuffix;
+        }
+        return switch (parsed.base()) {
+            case STRING, LONG, DOUBLE, BOOLEAN -> scalarSuffix + "[]";
             default -> "STRING";
         };
     }
@@ -53,38 +63,38 @@ final class ParquetTypeMapper {
      * neo4j-admin type hint (e.g. {@code age:LONG}).
      */
     static Type optionalPropertyField(String columnName, List<String> types) {
-        var skemaDokType = (types == null || types.size() != 1)
-                ? "String" : types.getFirst();
-        return switch (skemaDokType) {
-            case "Long", "Integer", "Int" ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case "Double" ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.DOUBLE, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case "Float" ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.FLOAT, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            case "Boolean" ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.BOOLEAN, Type.Repetition.OPTIONAL)
-                            .named(columnName);
-            default ->
-                    Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
-                            .as(LogicalTypeAnnotation.stringType())
-                            .named(columnName);
+        return switch (scalarType(types)) {
+            case LONG -> Types.primitive(PrimitiveType.PrimitiveTypeName.INT64, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case DOUBLE -> Types.primitive(PrimitiveType.PrimitiveTypeName.DOUBLE, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case BOOLEAN -> Types.primitive(PrimitiveType.PrimitiveTypeName.BOOLEAN, Type.Repetition.OPTIONAL)
+                    .named(columnName);
+            case null, default -> Types.primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
+                    .as(LogicalTypeAnnotation.stringType())
+                    .named(columnName);
         };
+    }
+
+    /**
+     * Returns the single non-array type for a property. Returns {@code null} for schema drift, an array
+     * or an unknown type. Those cases use a plain string column.
+     */
+    private static PropertyType scalarType(List<String> types) {
+        if (types == null || types.size() != 1) {
+            return null;
+        }
+        return PropertyType.scalarOf(types.getFirst()).orElse(null);
     }
 
     /**
      * Adds a property value to {@code group} under {@code fieldName}.
      *
-     * <p>Dispatches based on the <em>Parquet field type</em> declared in the group's schema,
-     * not the Java type of {@code value}. This is necessary because schema-drift properties
-     * (multiple observed types) are declared as BINARY in the schema but the value generator
-     * may still produce a numeric Java type for the dominant type — writing a double to a BINARY
-     * column throws {@link UnsupportedOperationException} inside Parquet's column writer.
+     * The method dispatches on the declared Parquet field type, not on the Java type of {@code value}.
+     * A schema-drift property is BINARY in the schema, while the generator can still produce a number for
+     * the dominant type. Writing a double to a BINARY column throws inside the Parquet writer.
      *
-     * <p>Null values are silently skipped — the optional field remains absent in the row.
+     * Null values are skipped, so the optional field stays absent in the row.
      */
     static void addValue(org.apache.parquet.example.data.Group group, String fieldName, Object value) {
         if (value == null) {
@@ -101,8 +111,7 @@ final class ParquetTypeMapper {
             case FLOAT -> group.add(fieldName, toFloat(value));
             case BOOLEAN -> group.add(fieldName, toBoolean(value));
             default -> {
-                // BINARY — covers UTF-8 strings, temporal values serialised as ISO-8601,
-                // array values serialised as semicolon-separated strings, and schema-drift fallbacks.
+                // BINARY — covers UTF-8 strings, temporal values serialised as ISO-8601, array values serialised as semicolon-separated strings, and schema-drift fallbacks.
                 if (value instanceof List<?> list) {
                     group.add(fieldName, Binary.fromString(
                             list.stream().map(Object::toString).collect(Collectors.joining(";"))));

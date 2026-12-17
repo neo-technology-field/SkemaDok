@@ -1,5 +1,5 @@
 <template>
-  <aside class="picker-panel" :class="{ disabled: !activeView }">
+  <aside :class="{ disabled: !activeView }" class="picker-panel">
     <Tabs v-model:value="pickerTab" class="picker-tabs">
       <TabList>
         <Tab value="labels">Labels</Tab>
@@ -8,37 +8,39 @@
     </Tabs>
 
     <div class="picker-search">
-      <InputText v-model="pickerSearch" placeholder="Filter…" size="small" fluid />
+      <InputText v-model="pickerSearch" fluid placeholder="Filter…" size="small"/>
     </div>
 
     <div class="scroll-list picker-list">
       <template v-if="pickerTab === 'labels'">
         <div
-          v-for="label in filteredLabels"
-          :key="label.name"
-          class="picker-item"
-          :class="{ 'in-view': activeView?.labels.includes(label.name) }"
-          :draggable="!!activeView"
-          @dragstart="onLabelDragStart($event, label.name)"
-          @click="toggleLabel($event, label.name)"
+            v-for="label in filteredLabels"
+            :key="label.name"
+            :class="{ 'in-view': activeView?.labels.includes(label.name) }"
+            :draggable="!!activeView"
+            class="picker-item"
+            @click="toggleLabel($event, label.name)"
+            @dragstart="onLabelDragStart($event, label.name)"
         >
           <span class="picker-name">{{ label.name }}</span>
-          <span v-if="label.role && label.role !== 'ENTITY'" class="chip chip-tag">{{ label.role }}</span>
-          <span class="picker-count" :title="label.nodeCount?.toLocaleString()">{{ formatCount(label.nodeCount) }}</span>
+          <span v-if="label.classification.role !== 'ENTITY'" class="chip chip-tag">{{ label.classification.role }}</span>
+          <span :title="label.statistics.nodeCount.toLocaleString()" class="picker-count">{{
+              formatCount(label.statistics.nodeCount)
+            }}</span>
         </div>
         <div v-if="filteredLabels.length === 0" class="empty-hint">No labels</div>
       </template>
 
       <template v-else>
         <div
-          v-for="rel in filteredRels"
-          :key="rel.name"
-          class="picker-item"
-          :class="{ 'in-view': activeView?.relationshipTypes.includes(rel.name) }"
-          @click="toggleRelationship($event, rel.name)"
+            v-for="rel in filteredRels"
+            :key="rel.name"
+            :class="{ 'in-view': activeView?.relationshipTypes.includes(rel.name) }"
+            class="picker-item"
+            @click="toggleRelationship($event, rel.name)"
         >
           <span class="picker-name">{{ relDisplayName(rel) }}</span>
-          <span class="picker-count" :title="rel.count?.toLocaleString()">{{ formatCount(rel.count) }}</span>
+          <span :title="rel.statistics.count.toLocaleString()" class="picker-count">{{ formatCount(rel.statistics.count) }}</span>
         </div>
         <div v-if="filteredRels.length === 0" class="empty-hint">No relationships</div>
       </template>
@@ -47,23 +49,23 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import {computed, ref} from 'vue'
 import InputText from 'primevue/inputtext'
 import Tabs from 'primevue/tabs'
 import TabList from 'primevue/tablist'
 import Tab from 'primevue/tab'
-import { useSchemaStore } from '../stores/schema.js'
-import { formatCount, relDisplayName } from '../utils/format.js'
+import {useSchemaStore} from '../stores/schema.js'
+import {formatCount, relDisplayName} from '../utils/format.js'
 
 const props = defineProps({
-  activeView: { type: Object, default: null }
+  activeView: {type: Object, default: null}
 })
 
-const emit = defineEmits(['label-added'])
+const emit = defineEmits(['label-added', 'rel-added'])
 
 const store = useSchemaStore()
 
-const pickerTab    = ref('labels')
+const pickerTab = ref('labels')
 const pickerSearch = ref('')
 
 const filteredLabels = computed(() => {
@@ -98,7 +100,7 @@ function toggleRelationship(event, relName) {
     if (!event.ctrlKey) {
       const rel = store.relationshipTypes.find(r => r.name === relName)
       if (rel) {
-        for (const conn of (rel.connections ?? [])) {
+        for (const conn of rel.statistics.connections) {
           for (const labelName of [...conn.startLabels, ...conn.endLabels]) {
             if (!props.activeView.labels.includes(labelName)) {
               props.activeView.labels.push(labelName)
@@ -107,6 +109,7 @@ function toggleRelationship(event, relName) {
         }
       }
     }
+    emit('rel-added', relName)
   } else {
     props.activeView.relationshipTypes.splice(idx, 1)
   }
@@ -117,7 +120,7 @@ function autoSelectRels() {
   const labelSet = new Set(props.activeView.labels)
   for (const rel of store.relationshipTypes) {
     if (props.activeView.relationshipTypes.includes(rel.name)) continue
-    if ((rel.connections ?? []).some(conn =>
+    if (rel.statistics.connections.some(conn =>
         conn.startLabels.some(startLabel => labelSet.has(startLabel)) &&
         conn.endLabels.some(endLabel => labelSet.has(endLabel)))) {
       props.activeView.relationshipTypes.push(rel.name)
@@ -129,7 +132,7 @@ function autoDeselectRels() {
   const labelSet = new Set(props.activeView.labels)
   props.activeView.relationshipTypes = props.activeView.relationshipTypes.filter(relName => {
     const rel = store.relationshipTypes.find(r => r.name === relName)
-    return rel && (rel.connections ?? []).some(conn =>
+    return rel && rel.statistics.connections.some(conn =>
         conn.startLabels.some(startLabel => labelSet.has(startLabel)) &&
         conn.endLabels.some(endLabel => labelSet.has(endLabel)))
   })

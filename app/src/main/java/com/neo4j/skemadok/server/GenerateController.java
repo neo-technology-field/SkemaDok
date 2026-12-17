@@ -1,8 +1,6 @@
 package com.neo4j.skemadok.server;
 
-import com.neo4j.skemadok.model.GenerateDownloadRequest;
-import com.neo4j.skemadok.model.GeneratePreviewRequest;
-import com.neo4j.skemadok.model.PreviewResponse;
+import com.neo4j.skemadok.generator.PreviewResponse;
 import com.neo4j.skemadok.service.GenerateService;
 import com.neo4j.skemadok.service.SchemaService;
 import org.springframework.http.HttpHeaders;
@@ -33,10 +31,10 @@ public class GenerateController {
 
     /**
      * Returns copyable section blocks for the given format and rendering options.
-     * No images are involved — the client uses this to populate the preview UI.
+     * No images are involved: the client uses this to populate the preview UI.
      */
     @PostMapping("/preview")
-    public PreviewResponse preview(@RequestBody GeneratePreviewRequest request) {
+    public PreviewResponse preview(@RequestBody GeneratePreviewRequest request) throws IOException {
         var doc = schemaService.load();
         return generateService.preview(doc, request.format(), request.includeDataSource());
     }

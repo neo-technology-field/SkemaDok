@@ -1,72 +1,80 @@
+<p align="center">
+  <img src="docs/logo.svg" width="96" alt="SkemaDok logo">
+</p>
+
 # SkemaDok
 
 Neo4j schema analyser and documentation builder.
 
-SkemaDok captures the schema of a live Neo4j database as a portable JSON file, lets you annotate it through a
-browser-based editor, and generates documentation in AsciiDoc, Markdown, HTML, or DOCX — complete with diagram images.
+SkemaDok captures the schema of a live Neo4j database as a portable JSON file. You annotate the file in a browser-based
+editor, then generate documentation in AsciiDoc, Markdown, HTML or DOCX with diagram images.
 
-The `schema.json` file is plain, human-readable JSON. Customers can review exactly what they are sharing before handing
-it over.
+The `schema.json` file is plain, human-readable JSON. Customers can review exactly what they share before they give it to you.
 
-This repository contains a `schema-demo.json` to experiment with the UI and generation. This file was used for the
-screenshots in this readme.
+Use `schemas/schema-demo.json` to try the UI and the generators. The images in this readme come from that file.
 
 ---
 
 ## How it works
 
-Use the skemadok-collector jar to connect to a Neo4j instance and collect schema information in a JSON file. This
-process only needs read access and the collector only uses read-transactions, minimising the risk for the database.
+1. **Customer step:** run the collector JAR against the database. It writes `schema.json`. Nothing leaves the machine
+   automatically. The customer reviews the file and sends it to you.
+2. **Annotation step:** open `schema.json` in the SkemaDok UI. Describe entities and properties, and arrange them into
+   named views on a graph canvas.
+3. **Generation step:** the UI or the CLI turns the annotated schema and the view diagrams into a documentation package.
 
-The JSON file can then be transported of potentially sensitive environment and annotated with the SkemaDok UI. The UI
-allows to enrich the file with manual documentation of labels, relations and properties. It also allows you to define '
-Views' which capture all or a subset of the graph. This way, large models can be split up and discussed without
-overwhelming.
+The collector needs read access only and runs read transactions. The annotation data lives in the same JSON file.
 
-All this additional information is stored inside the JSON file.
+---
 
-The UI also allows to generate and export the documentation in the following formats:
+## Schema file versions
 
-* AsciiDoc
-* Markdown
-* HTML
-* docx
+Every schema file starts with a `$schema` marker. The format `skemadok/2.0` is one nested document. Collected facts sit
+under `statistics`, the manual classification under `classification`, free text under `annotations` and canvas
+presentation under `display`. A relationship family adds an optional `pattern`. Constraints and indexes are root arrays.
 
-There is also the option to generate the documentation via cli, but since the browser is needed to render the images (
-views), this is of limited use.
+SkemaDok reads `skemadok/1.0` and `skemadok/2.0` through a registry keyed by the exact marker. A missing marker, an
+unknown token or a newer format fails with the file path, the supplied token and the supported versions.
 
-## Steps:
+When the collector opens a 1.0 file, it converts the file to the current model in memory. The source file stays
+unchanged. Read operations and dry runs leave the file alone. Only an explicit write changes a file:
 
-**Customer step** — the customer runs a small collector JAR (~10 MB) against their database, which writes the schema to
-`schema.json`. Nothing is sent anywhere automatically; the customer reviews the file and sends it to you.
+- UI Save writes the full current document to the opened file.
+- `merge` writes its output file.
+- `collect` writes its output file.
 
-**Annotation step** — you open `schema.json` in the SkemaDok UI, describe entities and properties, and arrange them into
-named views on a graph canvas.
+The UI server returns 2.0 from GET and accepts 2.0 on PUT. A 1.0 body returns HTTP 400.
 
-**Generation step** — the UI or the CLI bundles the annotated schema and the canvas diagrams into a documentation
-package.
+Migration keeps annotations, classification, views, colours, positions, waypoints and timestamps. A missing distinct
+count becomes `UNKNOWN`. A capped count becomes `LOWER_BOUND`. An uncapped count becomes `EXACT`, including zero.
+Migration does not invent overlap counts.
+
+Save writes to a temporary sibling file and then replaces the target with an atomic move. A failed encode, permission
+change or replacement keeps the existing file intact. Save is not a backup, a lock or a conflict-resolution mechanism.
+Two writers still end with the last writer's version.
+
+See [docs/architecture.md](docs/architecture.md#3-the-schema-document) for the format and boundary rules.
 
 ---
 
 ## Collecting the schema
 
-Download `skemadok-collector-{version}-exec.jar` and give it to the customer, or run it yourself if you have direct
-access:
+Download `skemadok-collector-0.7.0-SNAPSHOT.jar` and give it to the customer, or run it yourself:
 
 ```bash
-java -jar skemadok-collector-0.1.0-SNAPSHOT-exec.jar collect \
+java -jar skemadok-collector-0.7.0-SNAPSHOT.jar collect \
   --uri bolt://localhost:7687 \
   --username neo4j \
   --password \
   --output schema.json
 ```
 
-`--password` without a value prompts interactively — the password never appears in shell history.
+`--password` without a value prompts interactively. The password never appears in shell history.
 
-If the Neo4j instance is protected by SSO, pass a bearer token instead of username and password:
+For an SSO-protected instance, pass a bearer token instead of a username and password:
 
 ```bash
-java -jar skemadok-collector-0.1.0-SNAPSHOT-exec.jar collect \
+java -jar skemadok-collector-0.7.0-SNAPSHOT.jar collect \
   --uri neo4j+s://xxxxx.databases.neo4j.io \
   --token eyJhbGci... \
   --output schema.json
@@ -74,206 +82,227 @@ java -jar skemadok-collector-0.1.0-SNAPSHOT-exec.jar collect \
 
 `--token` and `--username`/`--password` are mutually exclusive.
 
-The collector uses only read operations and native Neo4j procedures (`CALL db.schema.*`, `SHOW INDEXES`,
-`SHOW CONSTRAINTS`). No APOC, no writes.
+The collector uses native Neo4j procedures only: `CALL db.schema.*`, `SHOW INDEXES` and `SHOW CONSTRAINTS`. It uses no
+APOC and writes no data.
 
-### Creating a read-only user
+### Create a read-only user
 
-In a production environment, it is recommended to create (or use an existing) read-only database user.
+In production, use a read-only database user:
 
 ```cypher
 CREATE USER skemadok SET PASSWORD 'change-me' CHANGE NOT REQUIRED;
 GRANT ROLE reader TO skemadok;
 
--- SHOW INDEXES and SHOW CONSTRAINTS require an additional privilege in Neo4j 5.x
+-- SHOW INDEXES and SHOW CONSTRAINTS need an extra privilege in Neo4j 5.x
 GRANT SHOW INDEX ON DATABASE * TO reader;
 GRANT SHOW CONSTRAINT ON DATABASE * TO reader;
 ```
 
-## Collected data
+### Collected data
 
-* Labels and their counts
-* Co-Labels
-* Relationships
-* Start and End labels per relationship and the count of these pairs
-* Properties and their types per label and relationship
-* Constraints
-* Indexes, including usage counts
+- Labels, node counts and co-label names.
+- Relationships, including start and end labels, pair counts and properties.
+- Properties and types per label and relationship type.
+- Distinct-value counts per scalar node property, per owning label.
+- Constraints.
+- Indexes, including usage counts.
 
-In addition, a heuristic is used to group relationships for those data models that use variable parts in the
-relationship types.
-`REL_2026_04`, `REL_2026_05`. The user can later rename the generic `v1` placeholder to something meaningful.
-See picture below as an example.
+#### Distinct-value counts
+
+For each scalar node property, the collector records how many distinct non-null values it has. It records per label
+that owns the property. It records the count only. No customer property value reaches `schema.json`.
+
+Collection runs by default. `--no-distinct-value-counts` turns it off and writes `{"kind": "UNKNOWN"}` for each
+property. `--distinct-value-cap` (default `1000`) bounds the query. A count at or below the cap is exact. A property
+with more distinct values is reported as `{"kind": "LOWER_BOUND", "count": 1000}`.
+
+Single-property node `UNIQUENESS` and `NODE KEY` constraints supply an exact count without the capped query.
+Composite uniqueness and node-key groups carry an exact tuple count in `statistics.tupleDistinctCount` on the root
+constraint. See [docs/architecture.md](docs/architecture.md#distinct-value-counts) for the rules.
+
+Coverage limits:
+
+- A property on several labels has one count per owning label. An inferred `TAG` owns no properties.
+- Array-typed properties are skipped.
+- Relationship-type properties have no count. Their types come from a sample of 1000 relationships.
+- The document carries no value frequency distribution and no null ratio. `nullable` is a boolean.
+- A failed count aborts the collection.
+
+#### Parameterised relationship types
+
+A heuristic groups relationship types that differ only in variable parts of the name. The group needs at least the
+configured minimum number of instances, ten by default. With `--group-threshold 2`, for example, `REL_2026_04` and
+`REL_2026_05` become one family with a `v1` placeholder. You can rename the placeholder in the UI.
+
+Generic relationship bases stay ungrouped by default, even above the threshold: `PART_OF`, `IS_PART_OF`, `HAS_PART`,
+`BELONGS_TO`, `CONTAINS`, `COMPOSED_OF`, `CONSISTS_OF`, `INCLUDES`, `MEMBER_OF`, `IS_MEMBER_OF`, `HAS_MEMBER`,
+`CHILD_OF`, `PARENT_OF`, `SUBCLASS_OF`, `INSTANCE_OF`, `IS_A`, `EXTENDS`, `IMPLEMENTS`, `BROADER`, `NARROWER`,
+`CONNECTED_TO`, `CONNECTS_TO`, `RELATED_TO`, `ASSOCIATED_WITH`, `REFERENCES`, `REFERS_TO`, `LINKS_TO`, `DEPENDS_ON`,
+`REQUIRES`, `USES`, `OWNS` and `MANAGES`. `--group-exempt PART_OF,MEMBER_OF` replaces the list with your own. An
+empty value disables exemptions. `--group-allow PART_OF` removes a base from the effective list so it can group
+again, for example when `PART_OF_2020` to `PART_OF_2031` really do vary by year.
 
 ![Relation with parameters](docs/rel_parameters.png)
 
+---
+
 ## Annotating the schema
 
-If you have access to the software that writes to Neo4j, you can use an LLM to perform parts of the annotation
-automatically. The docs/annotate-schema-prompt.md contains instructions for an agent to do so.
+If you have the application source code, an LLM can fill parts of the annotation. See
+[docs/annotate-schema-prompt.md](docs/annotate-schema-prompt.md).
 
 ```bash
-java -jar skemadok-0.1.0-SNAPSHOT.jar ui --schema schema.json
+java -jar skemadok-0.7.0-SNAPSHOT.jar ui --schema schema.json
 ```
 
 Open `http://localhost:8282` in a browser. The UI has three sections.
 
 ### Metadata
 
-Browse every node label and relationship type. For each entity you can write a description, add a data-source note. The
-same for each property.
+Browse every node label and relationship type. Write a description and a data-source note for each entity and each
+property.
 
 ![Metadata view](docs/Metadata.png)
 
 ### Views
 
-Arrange labels on a canvas to create named, focused diagrams of the schema. Drag labels from the picker onto the canvas;
-relationship edges between visible labels appear automatically. Annotate nodes in the side panel. Add a free-form
-description to the view.
+Arrange labels on a canvas as named, focused diagrams. Drag labels from the picker onto the canvas. Relationship edges
+appear when both endpoint labels are visible. Annotate nodes in the side panel and add a view description.
 
 ![Views canvas](docs/View.png)
 
 #### Tags
 
-Labels with the `TAG` role (such as `Private` and `Public` in the screenshot) appear as chips inside their tagged node
-rather than as standalone nodes. Tags classify entities without adding properties of their own — they stay visible but
-out of the way. Think: labels added for RBAC controls.
+Labels with the `TAG` role, such as `Private` and `Public` in the screenshot, render as chips inside their host node.
+They stay visible without taking their own node space. RBAC labels are a typical example.
 
 #### Hierarchy
 
-When labels extend a parent (e.g. `Bot` extending `User`), switch the canvas to **Boxes** mode. Child nodes render
-inside the parent's bounding box, with the parent's own properties visible in the box header.
-Used when child labels provide additional properties to their parent label nodes.
+A hierarchy child carries `classification.parent`, for example `Bot` with parent `User`. Choose a hierarchy mode in
+the canvas toolbar:
 
-Three hierarchy display modes are available from the canvas toolbar:
-
-| Mode  | What you see                                                  |
+| Mode  | Display                                                       |
 |-------|---------------------------------------------------------------|
-| None  | Every label as a flat node; no inheritance shown              |
-| Edges | Dashed arrows from child to parent (UML generalisation style) |
-| Boxes | Child nodes nested inside the parent's bounding box           |
+| None  | Each label is a flat node.                                    |
+| Edges | Dashed arrows point from child to parent.                     |
+| Boxes | Child nodes render inside the parent box. Nested chains nest. |
 
 ### Generate
 
-Select an output format, preview each view's diagram, and download the documentation package.
+Select a format, preview each view diagram and download the documentation package.
 
 ![Generate view](docs/Generate.png)
 
 | Format   | Notes                                                           |
 |----------|-----------------------------------------------------------------|
-| AsciiDoc | Renders with Asciidoctor; converts to HTML or PDF               |
-| Markdown | GitHub-flavoured; paste into Confluence, Notion, etc.           |
-| HTML     | Self-contained file; open in browser or import into Google Docs |
-| DOCX     | Microsoft Word / Google Docs                                    |
+| AsciiDoc | Renders with Asciidoctor. Converts to HTML or PDF.              |
+| Markdown | GitHub-flavoured. Works in Confluence, Notion and similar tools. |
+| HTML     | Self-contained file. Opens in a browser or imports into Google Docs. |
+| DOCX     | Microsoft Word and Google Docs.                                 |
 
-AsciiDoc and Markdown downloads are a zip file containing the document and a `views/` folder of PNG diagrams. HTML and
-DOCX are single self-contained files.
-
-The generate page also provides copy buttons if only a subset of the documentation is needed.
+AsciiDoc and Markdown downloads contain a zip with the document and a `views/` folder of PNG diagrams. HTML and DOCX
+downloads are single self-contained files. The page also has copy buttons for individual sections.
 
 ---
 
-## Schema drift and merging
+## Merge a new schema snapshot
 
-Data models change. When the customer sends a fresh snapshot after the model has evolved, merge it into your
-already-annotated file rather than starting over:
+When the data model changes, merge a new snapshot into the annotated file:
 
 ```bash
-java -jar skemadok-0.1.0-SNAPSHOT.jar merge \
+java -jar skemadok-0.7.0-SNAPSHOT.jar merge \
   annotated-schema.json new-snapshot.json
 ```
 
-The merger adds new labels and relationship types, updates structural data (counts, property types, connectivity), and
-leaves all annotations untouched. Labels that have disappeared from the database are flagged `"removed": true` rather
-than deleted — their descriptions, colours, and canvas positions survive and come back automatically if the label
-reappears later.
+The merger adds new labels and relationship types, updates counts, property types and connectivity, and keeps your
+annotations. It preserves `classification` as one tuple: `role`, `parent` and `taggedEntities`.
+
+A deliberate clear stays cleared. An empty description, a null parent or an empty host list supersedes the snapshot.
+New labels take the roles that the collector inferred from the snapshot. Existing labels keep their role and
+classification until you change them in the UI.
+
+The merger matches property annotations by name on the same entity. If the snapshot drops a property that carries a
+description or data source, the merge fails and lists the conflict. It does not move the annotation to another label.
+
+A label or relationship type that is absent from the snapshot stays in the file with `"removed": true`. Its
+annotations, colours and canvas positions stay available when the entity returns.
 
 ---
 
-## Generating documentation from the command line
+## Generate documentation from the CLI
 
-The full app JAR can also generate documentation without starting a web server (diagram images are not included in this
-mode):
+The full app JAR can generate documentation without a web server. Diagram images require the UI:
 
 ```bash
-java -jar skemadok-0.1.0-SNAPSHOT.jar generate \
+java -jar skemadok-0.7.0-SNAPSHOT.jar generate \
   --schema schema.json --format asciidoc --output schema-doc.adoc
 
-java -jar skemadok-0.1.0-SNAPSHOT.jar generate \
+java -jar skemadok-0.7.0-SNAPSHOT.jar generate \
   --schema schema.json --format markdown --output schema-doc.md
 
-java -jar skemadok-0.1.0-SNAPSHOT.jar generate \
+java -jar skemadok-0.7.0-SNAPSHOT.jar generate \
   --schema schema.json --format html --output schema-doc.html
 
-java -jar skemadok-0.1.0-SNAPSHOT.jar generate \
+java -jar skemadok-0.7.0-SNAPSHOT.jar generate \
   --schema schema.json --format docx --output schema-doc.docx
 ```
 
-The **Download** button in the UI does the same and also captures diagram images from the canvas.
+The **Download** button in the UI does the same and adds canvas diagram images.
 
 ---
 
-## Rebuilding a database from a schema file
+## Rebuild a database from a schema file
 
-Sometimes a customer can only afford to run the collector once — on a slow QUAL system, or against a database whose
-collection time is measured in hours. The `seed` subcommand reverses the artefact: given a captured `schema.json`, it
-materialises a Neo4j database with matching topology so you can iterate locally without going back to the source system.
+The `seed` subcommand materialises a Neo4j database from a captured `schema.json`. Use it to iterate locally without
+another collection run against the source system.
 
 ```bash
-java -jar skemadok-0.1.0-SNAPSHOT.jar seed schema.json \
+java -jar skemadok-0.7.0-SNAPSHOT.jar seed schema.json \
   --uri bolt://localhost:7687 --username neo4j --password \
   --scale 0.001 --drop
 ```
 
-What is preserved:
+The seeder reproduces:
 
-- All node labels and relationship types declared in the document
-- Per-label node counts (multiplied by `--scale`)
-- Per-connection relationship counts (multiplied by `--scale`, capped at the scaled endpoint product)
-- Constraints (UNIQUENESS, NODE KEY, RELATIONSHIP KEY, IS NOT NULL) and RANGE indexes
-- Parameterised relationship type instances (`PROMOTED_2024_Q1`, `PROMOTED_2024_Q2`, …) are materialised individually
-  with the group count split evenly across them
+- Node labels, relationship types and scaled node and relationship counts.
+- Hierarchy buckets and TAG labels on their host nodes.
+- Supported constraints and RANGE indexes.
+- Parameterised relationship family instances.
+- Property cardinality from captured distinct-value counts.
 
-What is not preserved:
+The seeder produces synthetic values. It does not reproduce source values, value frequencies, null ratios, degree
+distributions or arbitrary multi-label overlap. The type domain also limits some composite groups. The seeder skips
+VECTOR, FULLTEXT, TEXT and POINT indexes. A node uniqueness or NODE KEY constraint needs every member to be owned by
+the constrained label. The planner rejects constraints on inherited properties, TAG-host properties and property-bearing
+TAGs before it writes anything.
 
-- Property values are placeholders (`<Label>_<index>` for `id`, type-appropriate stubs for everything else). The data
-  shape is faithful; the data itself is not.
-- Multi-label nodes are flattened — each label gets its own disjoint pool, and multi-label `Connection` rows use the
-  alphabetically-first label on each side.
-- Per-source fan-out is uniform random; degree distributions from the source database are not reproduced.
-- VECTOR, FULLTEXT, TEXT, and POINT indexes — these have bespoke `CREATE INDEX` syntax that the seeder does not yet
-  generate; they are silently omitted.
+See [docs/seeding.md](docs/seeding.md) for generation rules, composite uniqueness handling and the full list of limits.
 
-Use `--dry-run` to print the scaled targets without writing anything, `--scale 10` to inflate beyond the captured counts
-for stress-testing, and `--skip-indexes` to omit non-key indexes at high scales where index population dominates wall
-time.
+Use `--dry-run` to print the scaled plan without writes. Use `--scale 10` to inflate counts for stress tests. Use
+`--skip-indexes` to omit non-key indexes on large runs.
 
-This subcommand is intentionally shipped only in the full app JAR — it is not part of the customer-facing collector
-distribution.
+The full app JAR ships this command. The customer collector JAR does not.
 
 ---
 
-## Bulk-loading a database from a schema file
+## Bulk-load a database from a schema file
 
-When `seed` is too slow — for example at scales above 1 million nodes where the per-batch Bolt round-trips dominate
-wall time — use `seed-bulk` instead. It writes Parquet files to disk and lets `neo4j-admin database import full` do the
-heavy lifting. No live database connection is required during the export step.
+When Bolt seeding is too slow, use `seed-bulk`. It writes Parquet files and lets `neo4j-admin database import full`
+load them. The export step needs no live database connection.
 
 ```bash
-java -jar skemadok-0.1.0-SNAPSHOT.jar seed-bulk schema.json \
+java -jar skemadok-0.7.0-SNAPSHOT.jar seed-bulk schema.json \
   --scale 10 --output-dir ./neo4j-import
 ```
 
-Two ready-to-run shell scripts are written into the output directory alongside the Parquet files:
+The output directory contains the Parquet files and two shell scripts:
 
-- `import.sh` — standalone `neo4j-admin` install; uses `$IMPORT_DIR/nodes/*.parquet` wildcards
-- `import-docker.sh` — `docker exec` into a running Neo4j container; the container must have the import
-  directory mounted at `/import`
+- `import.sh` uses a standalone `neo4j-admin` installation and `$IMPORT_DIR/nodes/*.parquet` wildcards.
+- `import-docker.sh` runs `docker exec` in a Neo4j container. Mount the import directory at `/import`.
 
-Both scripts declare all configuration variables at the top (`DATABASE`, `IMPORT_DIR`, `CONTAINER`) so a
-single edit covers the whole file.
+Both scripts declare `DATABASE`, `IMPORT_DIR` and `CONTAINER` at the top.
 
-A wildcard quick-reference is also printed to the terminal:
+The command also prints an import quick reference:
 
 ```
 neo4j-admin database import full \
@@ -283,44 +312,41 @@ neo4j-admin database import full \
   --overwrite-destination
 ```
 
-Use `--database` to customise the database name written into the scripts.
-
-Use `--dry-run` to print the scaled plan without writing anything. The same scale and topology caveats that apply to
-`seed` apply here — property values are placeholders, degree distributions are uniform random.
+`--database` sets the database name in the scripts. `--dry-run` prints the scaled plan without files. The property,
+tag, topology and degree limits of `seed` apply here as well.
 
 ---
 
 ## Two JARs
 
-| JAR                                     | Size   | Purpose                                                       |
-|-----------------------------------------|--------|---------------------------------------------------------------|
-| `skemadok-collector-{version}-exec.jar` | ~10 MB | Schema capture only; give this to customers                   |
-| `skemadok-{version}.jar`                | ~48 MB | Full app: capture, merge, UI, annotation, generation, seeding |
+| JAR                                      | Size   | Purpose                                                       |
+|------------------------------------------|--------|---------------------------------------------------------------|
+| `skemadok-collector-0.7.0-SNAPSHOT.jar`  | ~10 MB | Schema capture only. Give this file to customers.             |
+| `skemadok-0.7.0-SNAPSHOT.jar`            | ~48 MB | Full app: collect, merge, UI, generation, seeding and bulk export. |
 
 ---
 
-## Building from source
+## Build from source
 
-Java 21+ is required.
+Java 21 or later is required.
 
 ```bash
-# Full build — installs Node 20, builds Vue app, packages both JARs
+# Full build. Installs Node 20, builds the Vue app and packages both JARs.
 mvn package -DskipTests
 
-# With tests (requires Docker for Testcontainers)
+# Full build with tests. Needs Docker for Testcontainers.
 mvn verify
 ```
 
 Output:
 
-- `collector/target/skemadok-collector-0.1.0-SNAPSHOT-exec.jar`
-- `app/target/skemadok-0.1.0-SNAPSHOT.jar`
+- `collector/target/skemadok-collector-0.7.0-SNAPSHOT.jar`
+- `app/target/skemadok-0.7.0-SNAPSHOT.jar`
 
-Frontend dev server (proxies `/api` to Spring on `:8282`):
+The frontend dev server proxies `/api` to Spring on `:8282`:
 
 ```bash
 cd app/src/main/frontend
 npm install
 npm run dev        # Vite on :5173
 ```
-

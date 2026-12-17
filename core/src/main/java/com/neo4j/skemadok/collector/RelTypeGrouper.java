@@ -1,8 +1,14 @@
 package com.neo4j.skemadok.collector;
 
+import com.neo4j.skemadok.model.Annotations;
 import com.neo4j.skemadok.model.Connection;
-import com.neo4j.skemadok.model.PropertyInfo;
-import com.neo4j.skemadok.model.RelationshipTypeInfo;
+import com.neo4j.skemadok.model.ParameterAnnotations;
+import com.neo4j.skemadok.model.Properties;
+import com.neo4j.skemadok.model.Property;
+import com.neo4j.skemadok.model.RelationshipDisplay;
+import com.neo4j.skemadok.model.RelationshipPattern;
+import com.neo4j.skemadok.model.RelationshipStatistics;
+import com.neo4j.skemadok.model.RelationshipType;
 import com.neo4j.skemadok.model.TypeParameter;
 
 import java.util.*;
@@ -22,60 +28,81 @@ import java.util.stream.Collectors;
  * A type name is split on {@code _}. Candidate groups are identified by frequency: if at least
  * {@code threshold} names share the same {@code _}-delimited prefix, that prefix triggers a group.
  * Within each candidate group, names are further bucketed by total segment count. Inside each
- * segment-count bucket the stable base is the <em>longest common segment prefix</em> — the
+ * segment-count bucket the stable base is the <em>longest common segment prefix</em>: the
  * leftmost consecutive positions where every member agrees. The first position where any member
  * diverges is where the variable part begins. This means {@code COMP_HAS_COSTS_FOR_PROD_1267}
  * and {@code COMP_HAS_COSTS_FOR_PROD_2345} produce base {@code COMP_HAS_COSTS_FOR_PROD}, not
  * the shorter frequency-detected prefix {@code COMP}.
  *
- * <p>The threshold is configurable via {@code --group-threshold} on the CLI; 10 is the
- * default because schemas with &gt;65k relationship types are not uncommon and a low
+ * <p>The threshold is configurable via {@code --group-threshold} on the CLI. 10 is the
+ * default because schemas with &gt.65k relationship types are not uncommon and a low
  * threshold produces an enormous number of false groups.
  */
 public class RelTypeGrouper {
 
     public static final int DEFAULT_THRESHOLD = 10;
 
+    /**
+     * Generic relationship bases that must not be collapsed into a family, even when a name list
+     * crosses the threshold. These come from common vocabularies such as Schema.org, Dublin Core,
+     * SKOS, Wikidata and graph-modelling vocabulary lists. Their suffixes often name the target
+     * kind rather than a parameter value.
+     */
+    public static final Set<String> DEFAULT_EXEMPT_BASES = Collections.unmodifiableSet(
+            new LinkedHashSet<>(List.of(
+                    "PART_OF", "IS_PART_OF", "HAS_PART", "BELONGS_TO", "CONTAINS", "COMPOSED_OF",
+                    "CONSISTS_OF", "INCLUDES",
+                    "MEMBER_OF", "IS_MEMBER_OF", "HAS_MEMBER",
+                    "CHILD_OF", "PARENT_OF", "SUBCLASS_OF", "INSTANCE_OF", "IS_A", "EXTENDS",
+                    "IMPLEMENTS", "BROADER", "NARROWER",
+                    "CONNECTED_TO", "CONNECTS_TO", "RELATED_TO", "ASSOCIATED_WITH", "REFERENCES",
+                    "REFERS_TO", "LINKS_TO", "DEPENDS_ON", "REQUIRES", "USES", "OWNS", "MANAGES")));
+
     private final Map<String, List<String>> groups;
     private final List<String> ungroupedNames;
 
     /**
      * Analyses {@code allTypeNames}, detecting parameterised groups at or above
-     * {@code minGroupSize}. Results are immediately available via {@link #getGroups()}
-     * and {@link #getUngroupedNames()}.
+     * {@code minGroupSize} with the default exemption list. Results are immediately available via
+     * {@link #getGroups()} and {@link #getUngroupedNames()}.
      */
     public RelTypeGrouper(List<String> allTypeNames, int minGroupSize) {
-        this.groups = Collections.unmodifiableMap(detect(allTypeNames, minGroupSize));
+        this(allTypeNames, minGroupSize, DEFAULT_EXEMPT_BASES);
+    }
+
+    /**
+     * Analyses {@code allTypeNames}, detecting parameterised groups at or above
+     * {@code minGroupSize}. Bases in {@code exemptBases} stay ungrouped. A threshold of zero or
+     * less disables grouping entirely.
+     */
+    public RelTypeGrouper(List<String> allTypeNames, int minGroupSize, Set<String> exemptBases) {
+        var normalisedExempt = exemptBases.stream()
+                .map(RelTypeGrouper::normaliseBase)
+                .filter(base -> !base.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
+        this.groups = Collections.unmodifiableMap(detect(allTypeNames, minGroupSize, normalisedExempt));
         var groupedNames = groups.values().stream().flatMap(List::stream).collect(Collectors.toSet());
         this.ungroupedNames = allTypeNames.stream()
                 .filter(name -> !groupedNames.contains(name))
                 .toList();
     }
 
-    /**
-     * Detected parameterised groups: stable base name → sorted list of member type names.
-     * Groups with fewer than {@code minGroupSize} members are absent; their names appear in
-     * {@link #getUngroupedNames()} instead.
-     */
-    public Map<String, List<String>> getGroups() {
-        return groups;
+    private static String normaliseBase(String base) {
+        var normalised = base.trim().toUpperCase(Locale.ROOT);
+        while (normalised.endsWith("_")) {
+            normalised = normalised.substring(0, normalised.length() - 1);
+        }
+        return normalised;
     }
 
     /**
-     * Type names that did not qualify for any group and should be collected individually.
-     */
-    public List<String> getUngroupedNames() {
-        return ungroupedNames;
-    }
-
-    /**
-     * Builds a grouped {@link RelationshipTypeInfo} from precomputed stats.
+     * Builds a grouped {@link RelationshipType} from precomputed stats.
      * Type-parameter slots and instance names are derived from {@code memberNames} alone.
      */
-    static RelationshipTypeInfo buildGrouped(
+    static RelationshipType buildGrouped(
             String base,
             List<String> memberNames,
-            List<PropertyInfo> mergedProperties,
+            List<Property> mergedProperties,
             long totalCount,
             List<Connection> connections) {
 
@@ -92,15 +119,20 @@ public class RelTypeGrouper {
                     .map(name -> name.split("_")[segIdx])
                     .distinct().sorted().limit(5)
                     .toList();
-            typeParams.add(new TypeParameter(i, examples));
+            typeParams.add(new TypeParameter(i, examples,
+                    new ParameterAnnotations("v" + (i + 1), "")));
         }
 
-        return new RelationshipTypeInfo(
-                base, totalCount, connections,
-                List.copyOf(mergedProperties),
-                typeParams,
-                memberNames.stream().sorted().toList()
-        );
+        var pattern = typeParams.isEmpty() ? null
+                : new RelationshipPattern(typeParams, memberNames.stream().sorted().toList());
+        return new RelationshipType(
+                base,
+                new RelationshipStatistics(totalCount, connections),
+                Properties.of(mergedProperties),
+                pattern,
+                new Annotations("", ""),
+                new RelationshipDisplay(List.of()),
+                false);
     }
 
     /**
@@ -129,7 +161,27 @@ public class RelTypeGrouper {
         return String.join("_", Arrays.copyOf(reference, stableLen));
     }
 
-    private Map<String, List<String>> detect(List<String> names, int minGroupSize) {
+    /**
+     * Detected parameterised groups: stable base name → sorted list of member type names.
+     * Groups with fewer than {@code minGroupSize} members are absent. Their names appear in
+     * {@link #getUngroupedNames()} instead.
+     */
+    public Map<String, List<String>> getGroups() {
+        return groups;
+    }
+
+    /**
+     * Type names that do not qualify for a group. The collector reads them individually.
+     */
+    public List<String> getUngroupedNames() {
+        return ungroupedNames;
+    }
+
+    private Map<String, List<String>> detect(List<String> names, int minGroupSize,
+            Set<String> exemptBases) {
+        if (minGroupSize <= 0) {
+            return Map.of();
+        }
         var prefixCount = buildPrefixCounts(names);
 
         var initialBuckets = new LinkedHashMap<String, List<String>>();
@@ -147,6 +199,9 @@ public class RelTypeGrouper {
             if (members.size() >= minGroupSize) {
                 var sortedMembers = members.stream().sorted().toList();
                 var actualBase = longestCommonSegmentPrefix(sortedMembers);
+                if (exemptBases.contains(normaliseBase(actualBase))) {
+                    continue;
+                }
                 result.merge(actualBase, new ArrayList<>(sortedMembers), (a, b) -> {
                     var merged = new ArrayList<>(a);
                     merged.addAll(b);

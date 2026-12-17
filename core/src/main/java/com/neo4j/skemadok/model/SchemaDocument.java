@@ -1,131 +1,44 @@
 package com.neo4j.skemadok.model;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
-
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
- * Root document for the schema JSON file.
- * Produced by the collector, enriched by the user via the UI, consumed by the generator.
- * This file is the handoff artefact between customer and Neo4j user.
- * <p>
- * {@code @JsonIgnoreProperties(ignoreUnknown = true)} is intentional: it lets older schema files
- * load successfully when new structural fields have been added, and it silently drops derived
- * fields (like the formerly-serialised {@code parameterized}) that were accidentally written
- * by earlier versions.
+ * Root of the current schema model: one immutable snapshot of a database schema together with
+ * the user's annotations, classification and canvas state.
+ *
+ * <p>The format version is deliberately absent. Version belongs to the file envelope, and every
+ * in-memory document is current. The writer supplies the marker. Views and layouts are immutable
+ * records, so a shallow immutable list copy is sufficient.
  */
-@JsonIgnoreProperties(ignoreUnknown = true)
-public class SchemaDocument {
+public record SchemaDocument(
+        Instant capturedAt,
+        Instant lastEditedAt,
+        DatabaseMetadata database,
+        NodeLabels nodeLabels,
+        RelationshipTypes relationshipTypes,
+        Constraints constraints,
+        List<SchemaIndex> indexes,
+        List<ViewDefinition> views) {
 
-    /**
-     * Format version for the schema JSON file.
-     */
-    @JsonProperty("$schema")
-    private String schemaVersion = "skemadok/1.0";
-
-    private Instant capturedAt;
-    private Instant lastEditedAt;
-    private String databaseAddress;
-    private String databaseName;
-    private String databaseVersion;
-
-    private List<LabelInfo> nodeLabels = new ArrayList<>();
-    private List<RelationshipTypeInfo> relationshipTypes = new ArrayList<>();
-    private List<IndexInfo> indexes = new ArrayList<>();
-    private List<ConstraintInfo> constraints = new ArrayList<>();
-    private List<ViewDefinition> views = new ArrayList<>();
-
-    // needed for Jackson
-    private SchemaDocument() {
+    public SchemaDocument {
+        database = Objects.requireNonNull(database, "Database metadata must not be null");
+        nodeLabels = Objects.requireNonNull(nodeLabels, "Node labels must not be null");
+        relationshipTypes = Objects.requireNonNull(relationshipTypes,
+                "Relationship types must not be null");
+        constraints = Objects.requireNonNull(constraints, "Constraints must not be null");
+        indexes = ModelValidation.copyList(indexes, "Index");
+        views = ModelValidation.copyList(views, "View");
     }
 
-    @JsonCreator
-    public SchemaDocument(
-            @JsonProperty("databaseAddress") String databaseAddress,
-            @JsonProperty("databaseName") String databaseName,
-            @JsonProperty("databaseVersion") String databaseVersion,
-            @JsonProperty("capturedAt") Instant capturedAt) {
-        this.databaseAddress = databaseAddress;
-        this.databaseName = databaseName;
-        this.databaseVersion = databaseVersion;
-        this.capturedAt = capturedAt;
+    public SchemaDocument withLastEditedAt(Instant lastEditedAt) {
+        return new SchemaDocument(capturedAt, lastEditedAt, database, nodeLabels,
+                relationshipTypes, constraints, indexes, views);
     }
 
-    @JsonProperty("$schema")
-    public String getSchemaVersion() {
-        return schemaVersion;
-    }
-
-    @JsonProperty("$schema")
-    public void setSchemaVersion(String schemaVersion) {
-        this.schemaVersion = schemaVersion;
-    }
-
-    public Instant getCapturedAt() {
-        return capturedAt;
-    }
-
-    public Instant getLastEditedAt() {
-        return lastEditedAt;
-    }
-
-    public void setLastEditedAt(Instant lastEditedAt) {
-        this.lastEditedAt = lastEditedAt;
-    }
-
-    public String getDatabaseAddress() {
-        return databaseAddress;
-    }
-
-    public String getDatabaseName() {
-        return databaseName;
-    }
-
-    public String getDatabaseVersion() {
-        return databaseVersion;
-    }
-
-    public List<LabelInfo> getNodeLabels() {
-        return nodeLabels;
-    }
-
-    public void setNodeLabels(List<LabelInfo> nodeLabels) {
-        this.nodeLabels = nodeLabels;
-    }
-
-    public List<RelationshipTypeInfo> getRelationshipTypes() {
-        return relationshipTypes;
-    }
-
-    public void setRelationshipTypes(List<RelationshipTypeInfo> relationshipTypes) {
-        this.relationshipTypes = relationshipTypes;
-    }
-
-    public List<IndexInfo> getIndexes() {
-        return indexes;
-    }
-
-    public void setIndexes(List<IndexInfo> indexes) {
-        this.indexes = indexes;
-    }
-
-    public List<ConstraintInfo> getConstraints() {
-        return constraints;
-    }
-
-    public void setConstraints(List<ConstraintInfo> constraints) {
-        this.constraints = constraints;
-    }
-
-    public List<ViewDefinition> getViews() {
-        return views;
-    }
-
-    public void setViews(List<ViewDefinition> views) {
-        this.views = views;
+    public SchemaDocument withViews(List<ViewDefinition> views) {
+        return new SchemaDocument(capturedAt, lastEditedAt, database, nodeLabels,
+                relationshipTypes, constraints, indexes, views);
     }
 }

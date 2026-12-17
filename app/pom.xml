@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.neo4j</groupId>
         <artifactId>skemadok-parent</artifactId>
-        <version>0.7.0-SNAPSHOT</version>
+        <version>0.7.0</version>
     </parent>
 
     <artifactId>skemadok-app</artifactId>
@@ -120,10 +120,40 @@
                 </exclusion>
             </exclusions>
         </dependency>
+
+        <!-- ParquetFileReader references Hadoop's FileInputFormat while initialising
+             read options, even when reading through LocalInputFile. This class is only
+             needed at test runtime and never opens a Hadoop filesystem. -->
+        <dependency>
+            <groupId>org.apache.hadoop</groupId>
+            <artifactId>hadoop-mapreduce-client-core</artifactId>
+            <version>3.4.1</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
 
     <build>
         <finalName>skemadok-${project.version}</finalName>
+
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <!-- The core schema fixtures are the single maintained literals; app tests read
+                 them instead of duplicating drift-prone copies. -->
+            <testResource>
+                <directory>${project.basedir}/../core/src/test/resources</directory>
+                <includes>
+                    <include>schemafile/*.json</include>
+                </includes>
+            </testResource>
+        </testResources>
         <plugins>
             <!-- Fat JAR -->
             <plugin>

@@ -3,113 +3,134 @@
     <div class="annotation-header">
       <div class="annotation-name">{{ isLabel ? entity.name : relDisplayName(entity) }}</div>
       <div class="annotation-meta">
-        <span v-if="isLabel && entity.role && entity.role !== 'ENTITY'" class="chip chip-tag">
-          {{ entity.role }}
+        <span v-if="isLabel && entity.classification.role !== 'ENTITY'" class="chip chip-tag">
+          {{ entity.classification.role }}
         </span>
         <span class="entity-count">
-          {{ isLabel
-            ? formatCount(entity.nodeCount) + ' nodes'
-            : formatCount(entity.count) + ' rels'
+          {{
+            isLabel
+                ? formatCount(entity.statistics.nodeCount) + ' nodes'
+                : formatCount(entity.statistics.count) + ' rels'
           }}
         </span>
       </div>
       <Button
-        icon="pi pi-times"
-        text
-        rounded
-        size="small"
-        class="annotation-close"
-        @click="emit('close')"
+          class="annotation-close"
+          icon="pi pi-times"
+          rounded
+          size="small"
+          text
+          @click="emit('close')"
       />
     </div>
 
-    <div v-if="!isLabel && entity.connections?.length" class="annotation-section">
+    <div v-if="!isLabel && entity.statistics.connections.length" class="annotation-section">
       <div class="section-label">Connects</div>
       <div class="connectivity">
-        <div v-for="(conn, idx) in entity.connections" :key="idx" class="conn-pair">
+        <div v-for="(conn, idx) in entity.statistics.connections" :key="idx" class="conn-pair">
           <span v-for="label in conn.startLabels" :key="label" class="label-chip">{{ label }}</span>
           <span class="conn-arrow">→</span>
           <span v-for="label in conn.endLabels" :key="label" class="label-chip">{{ label }}</span>
         </div>
       </div>
       <Button
-        v-if="resetRouting"
-        label="Reset routing"
-        icon="pi pi-undo"
-        size="small"
-        severity="secondary"
-        text
-        class="reset-routing-btn"
-        @click="resetRouting(entity.name)"
+          v-if="resetRouting"
+          class="reset-routing-btn"
+          icon="pi pi-undo"
+          label="Reset routing"
+          severity="secondary"
+          size="small"
+          text
+          @click="resetRouting(entity.name)"
       />
     </div>
 
     <div class="annotation-section">
       <div class="section-label">Description</div>
       <Textarea
-        v-model="editDescription"
-        placeholder="Describe this entity…"
-        autoResize
-        rows="3"
-        @blur="saveDescription"
+          v-model="editDescription"
+          autoResize
+          placeholder="Describe this entity…"
+          rows="3"
+          @blur="saveDescription"
       />
     </div>
 
     <div class="annotation-section">
       <div class="section-label">Data source</div>
       <InputText
-        v-model="editDataSource"
-        placeholder="e.g. Salesforce, Legacy ERP…"
-        size="small"
-        fluid
-        @blur="saveDataSource"
+          v-model="editDataSource"
+          fluid
+          placeholder="e.g. Salesforce, Legacy ERP…"
+          size="small"
+          @blur="saveDataSource"
       />
     </div>
 
     <div v-if="isLabel" class="annotation-section">
       <div class="section-label">Role</div>
       <Select
-        v-model="editRole"
-        :options="roleOptions"
-        optionLabel="label"
-        optionValue="value"
-        :optionDisabled="opt => opt.disabled"
-        size="small"
-        fluid
-        @change="saveRole"
+          v-model="editRole"
+          :optionDisabled="opt => opt.disabled"
+          :options="roleOptions"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          @change="event => saveRole(event.value)"
       />
-      <div v-if="!canBeTag && entity.role !== 'TAG'" class="section-hint">
+      <div v-if="!canBeTag && entity.classification.role !== 'TAG'" class="section-hint">
         Cannot set to TAG — another TAG already uses this label as a tagged entity.
       </div>
     </div>
 
-    <div v-if="isLabel" class="annotation-section">
+    <div v-if="isLabel && entity.classification.role === 'HIERARCHY'" class="annotation-section">
       <div class="section-label">Subtype of</div>
       <Select
-        v-model="editExtends"
-        :options="extendsOptions"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="No parent label"
-        size="small"
-        fluid
-        @change="saveExtends"
+          v-model="editExtends"
+          :options="extendsOptions"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          placeholder="No parent label"
+          size="small"
+          @change="event => saveExtends(event.value)"
+      />
+      <Button
+          v-if="editExtends"
+          class="section-action"
+          icon="pi pi-times"
+          label="Clear parent"
+          severity="secondary"
+          size="small"
+          text
+          @click="saveExtends(null)"
       />
     </div>
 
-    <div v-if="isLabel && entity.role === 'TAG'" class="annotation-section">
+    <div v-if="isLabel && entity.classification.role === 'TAG'" class="annotation-section">
       <div class="section-label">Tagged entities</div>
       <div class="section-hint">Which entity types nodes with this tag belong to</div>
       <MultiSelect
-        v-model="editTaggedEntities"
-        :options="parentEntityOptions"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="No entity selected"
-        size="small"
-        fluid
-        display="chip"
-        @change="saveTaggedEntities"
+          v-model="editTaggedEntities"
+          :options="parentEntityOptions"
+          display="chip"
+          fluid
+          optionLabel="label"
+          optionValue="value"
+          placeholder="No entity selected"
+          size="small"
+          @change="event => saveTaggedEntities(event.value)"
+      />
+      <Button
+          v-if="editTaggedEntities.length"
+          class="section-action"
+          icon="pi pi-times"
+          label="Clear entities"
+          severity="secondary"
+          size="small"
+          text
+          @click="saveTaggedEntities([])"
       />
     </div>
 
@@ -117,24 +138,24 @@
       <div class="section-label">Colour</div>
       <div class="colour-palette">
         <button
-          class="palette-clear"
-          :class="{ active: !entity.color }"
-          title="No colour"
-          @click="saveColor(null)"
+            :class="{ active: !entity.display.colour }"
+            class="palette-clear"
+            title="No colour"
+            @click="saveColor(null)"
         />
         <button
-          v-for="c in COLOR_PALETTE"
-          :key="c"
-          class="palette-swatch"
-          :style="{ background: c }"
-          :class="{ active: entity.color === c }"
-          @click="saveColor(c)"
+            v-for="c in COLOR_PALETTE"
+            :key="c"
+            :class="{ active: entity.display.colour === c }"
+            :style="{ background: c }"
+            class="palette-swatch"
+            @click="saveColor(c)"
         />
         <label class="palette-custom" title="Custom colour">
           <input
-            type="color"
-            :value="customColorValue"
-            @change="saveColor($event.target.value)"
+              :value="customColorValue"
+              type="color"
+              @change="saveColor($event.target.value)"
           />
         </label>
       </div>
@@ -144,14 +165,14 @@
       <div class="section-label">Show in graph</div>
       <div class="prop-checks">
         <label
-          v-for="prop in entity.properties"
-          :key="prop.name"
-          class="prop-check-row"
+            v-for="prop in entity.properties"
+            :key="prop.name"
+            class="prop-check-row"
         >
           <input
-            type="checkbox"
-            :checked="isDisplayed(prop.name)"
-            @change="toggleDisplayProperty(prop.name)"
+              :checked="isDisplayed(prop.name)"
+              type="checkbox"
+              @change="toggleDisplay(prop.name)"
           />
           <span class="prop-check-name">{{ prop.name }}</span>
         </label>
@@ -163,15 +184,15 @@
       <div v-for="prop in entity.properties" :key="prop.name" class="prop-row">
         <div class="prop-header">
           <span class="prop-name">{{ prop.name }}</span>
-          <span class="prop-type">{{ prop.types?.join(' | ') }}</span>
-          <span v-if="!prop.nullable" class="prop-req">req</span>
+          <span class="prop-type">{{ prop.statistics.types.join(' | ') }}</span>
+          <span v-if="!prop.statistics.nullable" class="prop-req">req</span>
         </div>
         <InputText
-          v-model="prop.description"
-          placeholder="Describe property…"
-          size="small"
-          fluid
-          @blur="() => savePropDescription(prop, prop.description)"
+            v-model="prop.annotations.description"
+            fluid
+            placeholder="Describe property…"
+            size="small"
+            @blur="() => savePropDescription(prop, prop.annotations.description)"
         />
       </div>
     </div>
@@ -179,19 +200,30 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import {computed, ref, watch} from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 import Select from 'primevue/select'
 import MultiSelect from 'primevue/multiselect'
-import { useSchemaStore } from '../stores/schema.js'
-import { formatCount, relDisplayName } from '../utils/format.js'
+import {useSchemaStore} from '../stores/schema.js'
+import {formatCount, relDisplayName} from '../utils/format.js'
+import {
+  setClassificationParent,
+  setClassificationTaggedEntities,
+  setLabelRole
+} from '../utils/labelClassification.js'
+import {
+  setEntityDataSource,
+  setEntityDescription,
+  setPropertyDescription
+} from '../utils/annotations.js'
+import {isPropertyDisplayed, setLabelColour, toggleDisplayProperty} from '../utils/display.js'
 
 const props = defineProps({
-  entity:       { type: Object,   required: true },
-  isLabel:      { type: Boolean,  required: true },
-  resetRouting: { type: Function, default: null }
+  entity: {type: Object, required: true},
+  isLabel: {type: Boolean, required: true},
+  resetRouting: {type: Function, default: null}
 })
 
 const emit = defineEmits(['close'])
@@ -204,115 +236,109 @@ const COLOR_PALETTE = [
   '#1e4a6b', '#4a3d6b'
 ]
 
-const editDescription    = ref('')
-const editDataSource     = ref('')
-const editRole           = ref('ENTITY')
-const editExtends        = ref(null)
+const editDescription = ref('')
+const editDataSource = ref('')
+const editRole = ref('ENTITY')
+const editExtends = ref(null)
 const editTaggedEntities = ref([])
 
 watch(() => props.entity, (entity) => {
-  editDescription.value    = entity.description    ?? ''
-  editDataSource.value     = entity.dataSource     ?? ''
-  editRole.value           = entity.role           ?? 'ENTITY'
-  editExtends.value        = entity.extends        ?? null
-  editTaggedEntities.value = entity.taggedEntities ?? []
-}, { immediate: true })
+  editDescription.value = entity.annotations.description
+  editDataSource.value = entity.annotations.dataSource
+  syncRoleEditors()
+}, {immediate: true})
 
-// A label referenced in another TAG's taggedEntities must remain ENTITY —
-// promoting it to TAG would mean a TAG points at another TAG, which is semantically invalid.
+// Mirrors the entity's role-owned fields into the editors. Called after a role change as well as on selection change so the panel shows cleared fields at once instead of waiting for the next render pass.
+function syncRoleEditors() {
+  if (!props.isLabel) return
+  editRole.value = props.entity.classification.role
+  editExtends.value = props.entity.classification.parent
+  editTaggedEntities.value = [...props.entity.classification.taggedEntities]
+}
+
+// A label referenced in another TAG's taggedEntities must remain ENTITY — promoting it to TAG would mean a TAG points at another TAG, which is semantically invalid.
 const canBeTag = computed(() =>
-  store.labels.every(l => !(l.role === 'TAG' && (l.taggedEntities ?? []).includes(props.entity.name)))
+    store.labels.every(l => !(l.classification.role === 'TAG'
+        && l.classification.taggedEntities.includes(props.entity.name)))
 )
 
 const roleOptions = computed(() => [
-  { label: 'Entity',    value: 'ENTITY' },
-  { label: 'Tag',       value: 'TAG',       disabled: !canBeTag.value && props.entity.role !== 'TAG' },
-  { label: 'Hierarchy', value: 'HIERARCHY' },
+  {label: 'Entity', value: 'ENTITY'},
+  {label: 'Tag', value: 'TAG', disabled: !canBeTag.value && props.entity.classification.role !== 'TAG'},
+  {label: 'Hierarchy', value: 'HIERARCHY'},
 ])
 
-const extendsOptions = computed(() => [
-  { label: '— none —', value: null },
-  ...store.labels
-    .filter(l => l.name !== props.entity.name)
-    .map(l => ({ label: l.name, value: l.name }))
-])
+const extendsOptions = computed(() =>
+    store.labels
+        .filter(l => l.name !== props.entity.name)
+        .map(l => ({label: l.name, value: l.name}))
+)
 
 const parentEntityOptions = computed(() => {
-  const coLabelSet = new Set(props.entity.coLabels ?? [])
+  const coLabelSet = new Set(props.entity.statistics.coLabels)
   return store.labels
-    .filter(l =>
-      l.name !== props.entity.name &&
-      (!l.role || l.role === 'ENTITY') &&
-      !l.removed &&
-      (coLabelSet.size === 0 || coLabelSet.has(l.name))
-    )
-    .map(l => ({ label: l.name, value: l.name }))
+      .filter(l =>
+          l.name !== props.entity.name &&
+          l.classification.role === 'ENTITY' &&
+          !l.removed &&
+          (coLabelSet.size === 0 || coLabelSet.has(l.name))
+      )
+      .map(l => ({label: l.name, value: l.name}))
 })
 
 const customColorValue = computed(() => {
-  const c = props.entity.color
-  return (c && !COLOR_PALETTE.includes(c)) ? c : '#888888'
+  const colour = props.entity.display.colour
+  return (colour && !COLOR_PALETTE.includes(colour)) ? colour : '#888888'
 })
 
 function saveDescription() {
-  props.entity.description = editDescription.value
+  setEntityDescription(props.entity, editDescription.value)
   store.markEdited()
 }
 
 function saveDataSource() {
-  props.entity.dataSource = editDataSource.value
+  setEntityDataSource(props.entity, editDataSource.value)
   store.markEdited()
 }
 
-function saveRole() {
+function saveRole(role) {
   if (!props.isLabel) return
-  props.entity.role = editRole.value
-  if (editRole.value !== 'TAG') {
-    props.entity.taggedEntities = []
-    editTaggedEntities.value = []
-  }
+  setLabelRole(props.entity, role)
+  syncRoleEditors()
   store.markEdited()
 }
 
-function saveExtends() {
+function saveExtends(parent) {
   if (!props.isLabel) return
-  props.entity.extends = editExtends.value
+  editExtends.value = parent ?? null
+  setClassificationParent(props.entity, editExtends.value)
   store.markEdited()
 }
 
-function saveTaggedEntities() {
+function saveTaggedEntities(hosts) {
   if (!props.isLabel) return
-  // TODO: once taggedEntities is populated there is no way to clear it back to an empty list via
-  //  the MultiSelect — deselecting all still calls this with the previous value. Add a "clear"
-  //  affordance or replace the MultiSelect with something that exposes a remove-all action.
-  props.entity.taggedEntities = editTaggedEntities.value
+  setClassificationTaggedEntities(props.entity, hosts)
+  editTaggedEntities.value = [...props.entity.classification.taggedEntities]
   store.markEdited()
 }
 
-function saveColor(color) {
+function saveColor(colour) {
   if (!props.isLabel) return
-  props.entity.color = color
+  setLabelColour(props.entity, colour)
   store.markEdited()
 }
 
 function savePropDescription(prop, description) {
-  prop.description = description
+  setPropertyDescription(prop, description)
   store.markEdited()
 }
 
 function isDisplayed(propName) {
-  return (props.entity.displayProperties ?? []).includes(propName)
+  return isPropertyDisplayed(props.entity, propName)
 }
 
-function toggleDisplayProperty(propName) {
-  const current = [...(props.entity.displayProperties ?? [])]
-  const idx = current.indexOf(propName)
-  if (idx === -1) {
-    current.push(propName)
-  } else {
-    current.splice(idx, 1)
-  }
-  props.entity.displayProperties = current
+function toggleDisplay(propName) {
+  toggleDisplayProperty(props.entity, propName)
   store.markEdited()
 }
 </script>
@@ -404,6 +430,13 @@ function toggleDisplayProperty(propName) {
   font-size: 11px;
   padding: 2px 4px;
   margin-top: 2px;
+  color: var(--text-muted) !important;
+}
+
+.section-action {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 2px 4px;
   color: var(--text-muted) !important;
 }
 

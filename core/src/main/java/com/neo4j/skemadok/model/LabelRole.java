@@ -11,7 +11,7 @@ public enum LabelRole {
     ENTITY,
 
     /**
-     * Classifier label — always co-occurs with one or more entity labels, never alone.
+     * Classifier label: always co-occurs with one or more entity labels, never alone.
      * Carries no properties of its own beyond what the host entity already has.
      */
     TAG,

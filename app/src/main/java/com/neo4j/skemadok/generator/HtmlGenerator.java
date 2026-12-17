@@ -17,7 +17,7 @@ import java.util.Map;
  * The output is a single file suitable for browser viewing, printing to PDF,
  * or importing directly into Google Docs.
  *
- * <p>HTML is a download-only format — {@link #preview} returns an empty response.
+ * <p>HTML is a download-only format: {@link #preview} returns an empty response.
  * Document assembly delegates to {@code templates/generator/html/document.ftl}.</p>
  */
 @Component
@@ -45,7 +45,7 @@ public class HtmlGenerator extends AbstractDocumentGenerator {
     }
 
     /**
-     * HTML is download-only; the preview UI shows a static explanation instead.
+     * HTML is download-only. The preview UI shows a static explanation instead.
      */
     @Override
     public PreviewResponse preview(SchemaDocument doc, GenerateOptions options) {
@@ -62,14 +62,16 @@ public class HtmlGenerator extends AbstractDocumentGenerator {
 
         var model = new HashMap<String, Object>();
         model.put("doc", doc);
-        model.put("capturedAt", formatInstant(doc.getCapturedAt()));
+        model.put("capturedAt", formatInstant(doc.capturedAt()));
         model.put("imagePaths", base64Images);
         model.put("labelMembership", buildEntityViewMembership(doc, true));
         model.put("relMembership", buildEntityViewMembership(doc, false));
+        model.put("relDisplayNames", relationshipDisplayNames(doc));
+        model.put("relParameterised", relationshipParameterisedFlags(doc));
         model.put("includeDataSource", options.includeDataSource());
 
         String html = renderer.render("html/document.ftl", model);
-        String fileName = sanitizeFileName(doc.getDatabaseName()) + "-schema.html";
+        String fileName = sanitizeFileName(doc.database().name()) + "-schema.html";
         Path outputFile = outputDir.resolve(fileName);
         Files.writeString(outputFile, html, StandardCharsets.UTF_8);
         return outputFile;
@@ -79,10 +81,12 @@ public class HtmlGenerator extends AbstractDocumentGenerator {
     public void generate(SchemaDocument doc, Path outputPath) throws IOException {
         var model = new HashMap<String, Object>();
         model.put("doc", doc);
-        model.put("capturedAt", formatInstant(doc.getCapturedAt()));
+        model.put("capturedAt", formatInstant(doc.capturedAt()));
         model.put("imagePaths", Map.of());
         model.put("labelMembership", buildEntityViewMembership(doc, true));
         model.put("relMembership", buildEntityViewMembership(doc, false));
+        model.put("relDisplayNames", relationshipDisplayNames(doc));
+        model.put("relParameterised", relationshipParameterisedFlags(doc));
         model.put("includeDataSource", true);
 
         Files.writeString(outputPath, renderer.render("html/document.ftl", model), StandardCharsets.UTF_8);
@@ -96,12 +100,12 @@ public class HtmlGenerator extends AbstractDocumentGenerator {
     }
 
     @Override
-    protected String renderLabelBlock(LabelInfo label, List<String> viewNames, GenerateOptions options) {
+    protected String renderLabelBlock(NodeLabel label, List<String> viewNames, GenerateOptions options) {
         return "";
     }
 
     @Override
-    protected String renderRelBlock(RelationshipTypeInfo rel, List<String> viewNames, GenerateOptions options) {
+    protected String renderRelBlock(RelationshipType rel, List<String> viewNames, GenerateOptions options) {
         return "";
     }
 

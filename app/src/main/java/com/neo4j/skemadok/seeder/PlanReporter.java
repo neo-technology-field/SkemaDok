@@ -1,20 +1,17 @@
 package com.neo4j.skemadok.seeder;
 
+import com.neo4j.skemadok.generation.SeedOptions;
+import com.neo4j.skemadok.generation.SeedPlan;
+import com.neo4j.skemadok.model.LabelRole;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Set;
-
 /**
- * Renders the upfront "Seed plan" breakdown that runs before any writes (and before any
- * relationship-creation runtime logs). One INFO log line carries the full multisection
- * report — NODES, RELATIONSHIPS, SUMMARY — so the user can verify counts and spot warnings
- * before committing to a long-running seed.
+ * Renders the upfront seed plan before any write. One INFO message carries the NODES, RELATIONSHIPS
+ * and SUMMARY sections, so the user can verify the counts before a long run.
  *
- * <p>The reporter consumes only the {@link SeedPlan} (plus {@link SeedOptions} for display
- * config). Every fact it renders — per-label role / extends / taggedEntities, parameterised
- * grouping of relationships — is pre-computed by the planner onto the plan, so the reporter
- * never reaches back into the {@link com.neo4j.skemadok.model.SchemaDocument}.
+ * The reporter reads only the {@link SeedPlan} and {@link SeedOptions}. The planner puts every
+ * rendered fact on the plan, so the reporter never reads the schema document.
  */
 final class PlanReporter {
 
@@ -26,6 +23,18 @@ final class PlanReporter {
     PlanReporter(SeedPlan plan, SeedOptions options) {
         this.plan = plan;
         this.options = options;
+    }
+    private static void renderRelGroup(StringBuilder sb, SeedPlan.RelGroup group) {
+        if (group.parameterised() && group.plans().size() > 1) {
+            sb.append(String.format("  %-36s %,12d across %,d instances    %s -> %s%n",
+                    group.logicalType() + "_{...}",
+                    group.totalCount(), group.plans().size(),
+                    group.startLabel(), group.endLabel()));
+        } else {
+            sb.append(String.format("  %-36s %,12d                         %s -> %s%n",
+                    group.logicalType(), group.totalCount(),
+                    group.startLabel(), group.endLabel()));
+        }
     }
 
     /**
@@ -51,32 +60,26 @@ final class PlanReporter {
     }
 
     /**
-     * One row per non-removed label. ENTITY rows tagged with {@code WARN: no uniqueness
-     * constraint} when applicable; HIERARCHY rows show {@code (extends X)}; TAG rows show
-     * {@code (tags [hosts])}.
+     * One row per non-removed label. HIERARCHY rows show {@code (extends X)}. TAG rows
+     * show {@code (tags [hosts])}.
      */
     private void renderNodes(StringBuilder sb, String nl) {
         sb.append("NODES").append(nl);
-        var warnings = Set.copyOf(plan.entityNoUniquenessWarnings());
         for (var summary : plan.labelSummaries()) {
             sb.append(String.format("  %-30s %-10s %,12d",
                     summary.name(), summary.role(), summary.count()));
-            switch (summary.role()) {
-                case ENTITY -> {
-                    if (warnings.contains(summary.name())) {
-                        sb.append("   WARN: no uniqueness constraint");
-                    }
-                }
-                case HIERARCHY -> sb.append("   (extends ").append(summary.extendsLabel()).append(")");
-                case TAG -> sb.append("   (tags ").append(summary.taggedEntities()).append(")");
+            if (summary.role() == LabelRole.HIERARCHY) {
+                sb.append("   (extends ").append(summary.extendsLabel()).append(")");
+            } else if (summary.role() == LabelRole.TAG) {
+                sb.append("   (tags ").append(summary.taggedEntities()).append(")");
             }
             sb.append(nl);
         }
     }
 
     /**
-     * One row per logical relationship group, matching the runtime INFO-line granularity.
-     * Skipped rels are listed below the planned ones so the user can see what didn't fit.
+     * One row per logical relationship group. Skipped relationships come after the planned ones, so the
+     * user can see which relationships could not be planned.
      */
     private void renderRelationships(StringBuilder sb, String nl) {
         sb.append("RELATIONSHIPS").append(nl);
@@ -85,19 +88,6 @@ final class PlanReporter {
         }
         for (var skipped : plan.skippedRels()) {
             sb.append(String.format("  %-36s   SKIPPED: %s%n", skipped.relType(), skipped.reason()));
-        }
-    }
-
-    private static void renderRelGroup(StringBuilder sb, SeedPlan.RelGroup group) {
-        if (group.parameterised() && group.plans().size() > 1) {
-            sb.append(String.format("  %-36s %,12d across %,d instances    %s -> %s%n",
-                    group.logicalType() + "_{...}",
-                    group.totalCount(), group.plans().size(),
-                    group.startLabel(), group.endLabel()));
-        } else {
-            sb.append(String.format("  %-36s %,12d                         %s -> %s%n",
-                    group.logicalType(), group.totalCount(),
-                    group.startLabel(), group.endLabel()));
         }
     }
 
@@ -119,9 +109,5 @@ final class PlanReporter {
         sb.append(String.format("  Tag labellings        : %,d%n", tagsAppliedTotal));
         sb.append(String.format("  Relationships planned : %,d (%d logical types, %d skipped)%n",
                 relsTotal, plan.relGroups().size(), plan.skippedRels().size()));
-        if (!plan.entityNoUniquenessWarnings().isEmpty()) {
-            sb.append(String.format("  ENTITY labels without uniqueness constraint: %d%n",
-                    plan.entityNoUniquenessWarnings().size()));
-        }
     }
 }

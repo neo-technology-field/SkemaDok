@@ -1,8 +1,8 @@
 package com.neo4j.skemadok.bulk;
 
 import com.neo4j.skemadok.model.SchemaDocument;
-import com.neo4j.skemadok.seeder.ConstraintDdl;
-import com.neo4j.skemadok.seeder.IndexDdl;
+import com.neo4j.skemadok.generation.ConstraintDdl;
+import com.neo4j.skemadok.generation.IndexDdl;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -38,8 +38,8 @@ class SchemaCypherWriter {
 
         sb.append("// Constraints").append(nl);
         int constraintCount = 0;
-        if (schema.getConstraints() != null) {
-            for (var constraint : schema.getConstraints()) {
+        if (schema.constraints() != null) {
+            for (var constraint : schema.constraints()) {
                 var ddl = ConstraintDdl.build(constraint);
                 if (ddl != null) {
                     sb.append(ddl).append(";").append(nl);
@@ -54,8 +54,8 @@ class SchemaCypherWriter {
         sb.append(nl);
         sb.append("// Indexes").append(nl);
         int indexCount = 0;
-        if (schema.getIndexes() != null) {
-            for (var index : schema.getIndexes()) {
+        if (schema.indexes() != null) {
+            for (var index : schema.indexes()) {
                 var ddl = IndexDdl.build(index);
                 if (ddl != null) {
                     sb.append(ddl).append(";").append(nl);

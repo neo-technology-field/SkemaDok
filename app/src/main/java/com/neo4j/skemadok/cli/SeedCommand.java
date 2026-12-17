@@ -1,9 +1,9 @@
 package com.neo4j.skemadok.cli;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neo4j.skemadok.model.SchemaDocument;
+import com.neo4j.skemadok.schemafile.SchemaFiles;
+import com.neo4j.skemadok.generation.SeedOptions;
 import com.neo4j.skemadok.seeder.SchemaSeeder;
-import com.neo4j.skemadok.seeder.SeedOptions;
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.GraphDatabase;
 import org.slf4j.Logger;
@@ -26,62 +26,51 @@ import java.util.concurrent.Callable;
 public class SeedCommand implements Callable<Integer> {
 
     private static final Logger log = LoggerFactory.getLogger(SeedCommand.class);
-
+    private final SchemaSeeder seeder;
+    private final SchemaFiles files;
     @Parameters(index = "0", description = "Path to the schema.json file to replay")
     private Path schemaFile;
-
     @Option(names = {"-a", "--uri"},
             description = "Neo4j Bolt URI (e.g. bolt://localhost:7687). Required unless --dry-run.")
     private String uri;
-
     @Option(names = {"-u", "--username"},
             description = "Database username. Required unless --dry-run.")
     private String username;
-
     @Option(names = {"-p", "--password"},
             description = "Database password. Required unless --dry-run.",
             interactive = true, arity = "0..1", echo = false)
     private char[] password;
-
     @Option(names = {"-d", "--database"}, required = true,
             description = "Target database name. Required — there is no default.")
     private String database;
-
     @Option(names = {"-s", "--scale"}, defaultValue = "1.0",
             description = "Multiplier applied to every node and relationship count. "
                     + "Use 0.001 for a small dev slice, 10 to stress-test. (default: ${DEFAULT-VALUE})")
     private double scale;
-
     @Option(names = "--drop",
             description = "Delete all existing nodes, relationships, constraints and indexes before seeding.")
     private boolean drop;
-
     @Option(names = "--dry-run",
             description = "Compute scaled targets and exit without touching the database.")
     private boolean dryRun;
-
     @Option(names = "--skip-indexes",
             description = "Skip replay of non-key indexes (constraints are still applied). "
                     + "Useful when bulk-loading at high scale.")
     private boolean skipIndexes;
-
     @Option(names = "--seed", defaultValue = "42",
             description = "Random seed for relationship endpoint sampling. (default: ${DEFAULT-VALUE})")
     private long randomSeed;
 
-    private final SchemaSeeder seeder;
-    private final ObjectMapper objectMapper;
-
-    public SeedCommand(SchemaSeeder seeder, ObjectMapper objectMapper) {
+    public SeedCommand(SchemaSeeder seeder, SchemaFiles files) {
         this.seeder = seeder;
-        this.objectMapper = objectMapper;
+        this.files = files;
     }
 
     @Override
     public Integer call() {
         log.info("Reading schema from {}", schemaFile.toAbsolutePath());
         try {
-            var doc = objectMapper.readValue(schemaFile.toFile(), SchemaDocument.class);
+            var doc = files.read(schemaFile);
             var options = SeedOptions.defaults()
                     .withDatabase(database)
                     .withScale(scale)

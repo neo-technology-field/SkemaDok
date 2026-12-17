@@ -1,8 +1,12 @@
 package com.neo4j.skemadok.service;
 
 import com.neo4j.skemadok.generator.DocumentGenerator;
-import com.neo4j.skemadok.model.GenerateOptions;
-import com.neo4j.skemadok.model.PreviewResponse;
+import com.neo4j.skemadok.generator.GenerateOptions;
+import com.neo4j.skemadok.generator.PreviewResponse;
+import com.neo4j.skemadok.model.Constraints;
+import com.neo4j.skemadok.model.DatabaseMetadata;
+import com.neo4j.skemadok.model.NodeLabels;
+import com.neo4j.skemadok.model.RelationshipTypes;
 import com.neo4j.skemadok.model.SchemaDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,11 +47,13 @@ class GenerateServiceTest {
         service = new GenerateService(List.of(generator));
         when(generator.getFormat()).thenReturn("testformat");
 
-        doc = new SchemaDocument("bolt://localhost:7687", "testdb", "5.26.0",
-                Instant.parse("2026-01-15T10:00:00Z"));
+        doc = new SchemaDocument(Instant.parse("2026-01-15T10:00:00Z"), null,
+                new DatabaseMetadata("bolt://localhost:7687", "testdb", "5.26.0"),
+                NodeLabels.empty(), RelationshipTypes.empty(), Constraints.empty(),
+                List.of(), List.of());
     }
 
-    // ---- preview -----------------------------------------------------------
+    // preview
 
     @Test
     void preview_delegatesToGenerator() {
@@ -78,7 +84,7 @@ class GenerateServiceTest {
                         .isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
-    // ---- generateDownload — single file ------------------------------------
+    // generateDownload — single file
 
     @Test
     void generateDownload_singleFile_returnsBytesAndFilename() throws IOException {
@@ -99,7 +105,7 @@ class GenerateServiceTest {
         assertThat(result.content()).isEqualTo(fileContent);
     }
 
-    // ---- generateDownload — directory → zip --------------------------------
+    // generateDownload — directory → zip
 
     @Test
     void generateDownload_directory_returnsZip() throws IOException {
@@ -123,7 +129,7 @@ class GenerateServiceTest {
         assertThat(entries).containsExactlyInAnyOrder("document.adoc", "views/hr-domain.png");
     }
 
-    // ---- generateDownload — image decoding ---------------------------------
+    // generateDownload — image decoding
 
     @Test
     void generateDownload_stripsDataUrlPrefixBeforeDecoding() throws IOException {
@@ -166,7 +172,7 @@ class GenerateServiceTest {
         assertThat(imagesCaptor.getValue()).isEmpty();
     }
 
-    // ---- generateDownload — unknown format ---------------------------------
+    // generateDownload — unknown format
 
     @Test
     void generateDownload_unknownFormat_throwsBadRequest() {
@@ -176,7 +182,7 @@ class GenerateServiceTest {
                         .isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
-    // ---- Helpers -----------------------------------------------------------
+    // Helpers
 
     private List<String> zipEntryNames(byte[] zipBytes) throws IOException {
         var names = new java.util.ArrayList<String>();

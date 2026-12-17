@@ -1,0 +1,71 @@
+{
+  "$schema": "skemadok/2.0",
+  "capturedAt": "2026-11-03T10:00:00Z",
+  "lastEditedAt": "2026-11-03T11:00:00Z",
+  "database": {"address": "bolt://example.invalid:7687", "name": "sample", "version": "5.26.0"},
+  "nodeLabels": [
+    {
+      "name": "Employee",
+      "statistics": {"nodeCount": 2, "coLabels": ["Person"]},
+      "properties": [
+        {"name": "badge", "statistics": {"types": ["String"], "nullable": false, "distinctCount": {"kind": "EXACT", "count": 2}}, "annotations": {"description": "Badge number", "dataSource": "HR"}}
+      ],
+      "classification": {"role": "HIERARCHY", "parent": "Person", "taggedEntities": []},
+      "annotations": {"description": "Employee record", "dataSource": "HR"},
+      "display": {"colour": null, "properties": ["badge"]},
+      "removed": false
+    },
+    {
+      "name": "Person",
+      "statistics": {"nodeCount": 6, "coLabels": ["Employee", "VIP"]},
+      "properties": [
+        {"name": "external", "statistics": {"types": ["String"], "nullable": false, "distinctCount": {"kind": "EXACT", "count": 4}}, "annotations": {"description": "External reference", "dataSource": "CRM"}},
+        {"name": "source", "statistics": {"types": ["String"], "nullable": false, "distinctCount": {"kind": "EXACT", "count": 2}}, "annotations": {"description": "Source system", "dataSource": "CRM"}}
+      ],
+      "classification": {"role": "ENTITY", "parent": null, "taggedEntities": []},
+      "annotations": {"description": "Person record", "dataSource": "CRM"},
+      "display": {"colour": "#2d6a4f", "properties": ["source", "external"]},
+      "removed": false
+    },
+    {
+      "name": "VIP",
+      "statistics": {"nodeCount": 2, "coLabels": ["Person"]},
+      "properties": [],
+      "classification": {"role": "TAG", "parent": null, "taggedEntities": ["Person"]},
+      "annotations": {"description": "Priority customer", "dataSource": "CRM"},
+      "display": {"colour": null, "properties": []},
+      "removed": false
+    }
+  ],
+  "relationshipTypes": [
+    {
+      "name": "KNOWS_",
+      "statistics": {"count": 2, "connections": [{"startLabels": ["Person"], "endLabels": ["Person"], "count": 4}]},
+      "properties": [],
+      "pattern": {"parameters": [{"position": 0, "exampleValues": ["Q1", "Q2"], "annotations": {"name": "quarter", "description": "Reporting quarter"}}], "instances": ["KNOWS_Q1", "KNOWS_Q2"]},
+      "annotations": {"description": "Reported acquaintance", "dataSource": "CRM"},
+      "display": {"properties": []},
+      "removed": false
+    }
+  ],
+  "constraints": [
+    {"name": "person_ref", "type": "NODE_PROPERTY_UNIQUENESS", "target": {"kind": "NODE", "names": ["Person"]}, "properties": ["source", "external"], "statistics": {"tupleDistinctCount": 6}}
+  ],
+  "indexes": [
+    {"name": "person_source", "type": "RANGE", "target": {"kind": "NODE", "names": ["Person"]}, "properties": ["source"], "state": "ONLINE", "readCount": 7, "indexConfig": "{}"}
+  ],
+  "views": [
+    {
+      "name": "People",
+      "description": "People overview",
+      "labels": ["Person", "Employee", "VIP"],
+      "relationshipTypes": ["KNOWS_"],
+      "layout": {
+        "nodes": {"Person": {"x": 100.0, "y": 200.0}, "Employee": {"x": 300.0, "y": 400.0}},
+        "edgeWaypoints": {"KNOWS_--Person--Person": [{"x": 150.0, "y": 180.0}]},
+        "zoom": 0.75, "panX": 12.0, "panY": -8.0,
+        "hierarchyMode": "boxes", "routeDirection": "LR"
+      }
+    }
+  ]
+}

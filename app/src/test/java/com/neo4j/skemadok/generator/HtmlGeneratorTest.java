@@ -1,6 +1,5 @@
 package com.neo4j.skemadok.generator;
 
-import com.neo4j.skemadok.model.GenerateOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +42,10 @@ class HtmlGeneratorTest {
             assertThat(text).contains("WORKS_IN");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
             });
         }
     }
@@ -60,7 +62,10 @@ class HtmlGeneratorTest {
             assertThat(text).contains("Core ERP");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
             });
         }
     }
@@ -77,7 +82,38 @@ class HtmlGeneratorTest {
             assertThat(text).doesNotContain("Core ERP");
         } finally {
             Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try { Files.delete(p); } catch (IOException ignored) {}
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                }
+            });
+        }
+    }
+
+    @Test
+    void d01MigratedFixtureRendersCountsAnnotationsQuarterAndViewLayout() throws IOException {
+        var doc = SchemaDocumentFixture.migrated();
+        var dir = Files.createTempDirectory("html-migrated-");
+        try {
+            var result = generator.generateForDownload(doc, java.util.Map.of(), dir, GenerateOptions.defaults());
+            var text = Files.readString(result);
+
+            assertThat(text).contains("6 nodes");
+            assertThat(text).contains("2 nodes");
+            assertThat(text).contains("2 relationships");
+            assertThat(text).contains("Person record");
+            assertThat(text).contains("CRM");
+            assertThat(text).contains("Reporting quarter");
+            assertThat(text).contains("People overview");
+            assertThat(doc.views().getFirst().getLayout().getNodes().get("Employee"))
+                    .isEqualTo(new com.neo4j.skemadok.model.NodePosition(300.0, 400.0));
+            assertThat(text).contains("KNOWS_{quarter}");
+        } finally {
+            Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.delete(path);
+                } catch (IOException ignored) {
+                }
             });
         }
     }

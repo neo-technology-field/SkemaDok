@@ -1,75 +1,85 @@
 package com.neo4j.skemadok.model;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- * A user-defined subset of the schema for a logical domain area.
+ * A user-defined subset of the schema for one domain area.
  *
- * <p>Labels and relationship types can belong to multiple views. The {@code layout} tracks
- * per-node canvas positions and viewport state so the user's arrangement is preserved
- * across sessions. Nodes added to a view but not yet positioned are auto-placed by the
- * frontend on first render.
+ * A label or relationship type can belong to several views. Unpositioned nodes are auto-placed by
+ * the frontend. The record is immutable. Copy methods return a new instance, so merge and readers
+ * never share view state.
+ *
+ * @param name the view name
+ * @param description the free-text view description, or an empty string
+ * @param labels the node label names in the view
+ * @param relationshipTypes the relationship type names in the view
+ * @param layout per-node positions, viewport and waypoints, null until the user opens the view
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
-public class ViewDefinition {
+public record ViewDefinition(
+        String name,
+        String description,
+        List<String> labels,
+        List<String> relationshipTypes,
+        CanvasLayout layout) {
 
-    private String name;
-    private String description = "";
-    private List<String> labels = new ArrayList<>();
-    private List<String> relationshipTypes = new ArrayList<>();
-
-    /**
-     * Per-node positions and viewport state. Null until the user opens the view.
-     */
-    private CanvasLayout layout;
-
-    public ViewDefinition() {
+    public ViewDefinition {
+        description = description == null ? "" : description;
+        labels = immutableList(labels);
+        relationshipTypes = immutableList(relationshipTypes);
     }
 
     public ViewDefinition(String name) {
-        this.name = name;
+        this(name, "", List.of(), List.of(), null);
+    }
+
+    public ViewDefinition withName(String name) {
+        return new ViewDefinition(name, description, labels, relationshipTypes, layout);
+    }
+
+    public ViewDefinition withDescription(String description) {
+        return new ViewDefinition(name, description, labels, relationshipTypes, layout);
+    }
+
+    public ViewDefinition withLabels(List<String> labels) {
+        return new ViewDefinition(name, description, labels, relationshipTypes, layout);
+    }
+
+    public ViewDefinition withRelationshipTypes(List<String> relationshipTypes) {
+        return new ViewDefinition(name, description, labels, relationshipTypes, layout);
+    }
+
+    public ViewDefinition withLayout(CanvasLayout layout) {
+        return new ViewDefinition(name, description, labels, relationshipTypes, layout);
     }
 
     public String getName() {
         return name;
     }
 
-    public void setName(String name) {
-        this.name = name;
-    }
-
     public String getDescription() {
         return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
     }
 
     public List<String> getLabels() {
         return labels;
     }
 
-    public void setLabels(List<String> labels) {
-        this.labels = labels;
-    }
-
     public List<String> getRelationshipTypes() {
         return relationshipTypes;
-    }
-
-    public void setRelationshipTypes(List<String> relationshipTypes) {
-        this.relationshipTypes = relationshipTypes;
     }
 
     public CanvasLayout getLayout() {
         return layout;
     }
 
-    public void setLayout(CanvasLayout layout) {
-        this.layout = layout;
+    /**
+     * Copies the list and keeps null elements so the codec can still report an invalid membership.
+     */
+    private static List<String> immutableList(List<String> values) {
+        return values == null
+                ? List.of()
+                : Collections.unmodifiableList(new ArrayList<>(values));
     }
 }
